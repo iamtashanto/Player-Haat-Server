@@ -12,6 +12,15 @@ export const createInviteBody = z.strictObject({
   requestId: id.optional().openapi({ description: "One of your own events or requests this invitation is for." }),
   message: z.string().trim().min(1).max(300).optional(),
 });
+export const createMatchInviteBody = createInviteBody.omit({ sportId: true }).extend({
+  requestId: id,
+  position: z.string().trim().min(1).max(20),
+  offeredRate: z.number().int().min(0).max(1_000_000).optional(),
+});
+export const answerInviteBody = z.strictObject({
+  matchAt: z.string().datetime({ offset: true }),
+  venueText: z.string().min(1).max(200),
+}).partial().refine((body) => !!body.matchAt === !!body.venueText, { message: "Send both matchAt and venueText", path: ["matchAt"] }).optional();
 export const inviteParams = z.object({ id });
 export const invitesQuery = pageQuery.extend({ status: z.enum(["PENDING", "ACCEPTED", "DECLINED", "WITHDRAWN"]).optional() });
 
@@ -21,6 +30,11 @@ const Invite = z
     id: z.string(),
     status: z.enum(["PENDING", "ACCEPTED", "DECLINED", "WITHDRAWN"]),
     message: z.string().nullable(),
+    rosterInvite: z.boolean(),
+    confirmedSpot: z.boolean(),
+    canAccept: z.boolean(),
+    position: z.string().nullable(),
+    offeredRate: z.number().int().nullable(),
     createdAt: z.string().datetime(),
     respondedAt: z.string().datetime().nullable(),
     sport: z.object({ id: z.number(), code: z.string(), nameBn: z.string(), nameEn: z.string() }).nullable(),
@@ -39,3 +53,12 @@ registerRoute({ method: "get", path: "/invites/received", ...A, summary: "Invite
 registerRoute({ method: "post", path: "/invites/{id}/accept", ...A, summary: "Accept an invite (players)", description: "Both sides now see each other's number, whatever the player's privacy setting, and can chat.", params: inviteParams, response: Invite, errors: [403, 404, 409] });
 registerRoute({ method: "post", path: "/invites/{id}/decline", ...A, summary: "Decline an invite (players)", params: inviteParams, response: Invite, errors: [403, 404, 409] });
 registerRoute({ method: "post", path: "/invites/{id}/withdraw", ...A, summary: "Withdraw an invite I sent (recruiters)", params: inviteParams, response: Invite, errors: [403, 404, 409] });
+
+registerRoute({ method: "post", path: "/invites/matches", ...A, summary: "Invite a player to a match you organise", body: createMatchInviteBody, response: Invite, status: 201, errors: [403, 404, 409, 422, 429] });
+for (const side of ["sent", "received"] as const) {
+  registerRoute({ method: "get", path: `/invites/inbox/${side}`, ...A, summary: `Invitations ${side} by the current account`, query: invitesQuery, response: z.array(Invite), errors: [422] });
+}
+registerRoute({ method: "post", path: "/invites/inbox/{id}/accept", ...A, summary: "Accept an invitation and confirm a roster spot for match offers", params: inviteParams, body: answerInviteBody, response: Invite, errors: [403, 404, 409, 422] });
+for (const action of ["decline", "withdraw"] as const) {
+  registerRoute({ method: "post", path: `/invites/inbox/{id}/${action}`, ...A, summary: `${action} an invitation as an authorised participant`, params: inviteParams, response: Invite, errors: [403, 404, 409] });
+}

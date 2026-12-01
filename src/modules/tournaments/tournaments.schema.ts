@@ -27,6 +27,8 @@ export const scoreBody = z.strictObject({
 });
 export const tournamentsQuery = pageQuery.extend({
   sportId: qid.optional(),
+  q: z.string().trim().min(2).max(80).optional(),
+  upcoming: z.stringbool().optional(),
   upazilaId: qid.optional(),
   districtId: qid.optional(),
   status: z.enum(["REGISTRATION", "RUNNING", "FINISHED"]).optional(),

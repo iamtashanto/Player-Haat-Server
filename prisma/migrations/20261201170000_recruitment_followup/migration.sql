@@ -1,0 +1,9 @@
+ALTER TYPE "NotificationType" ADD VALUE 'ATTENDANCE_CONFIRMATION_REMINDER';
+ALTER TYPE "NotificationType" ADD VALUE 'SAVED_TOURNAMENT_MATCH';
+
+ALTER TABLE "Application"
+  ADD COLUMN "attendanceConfirmedAt" TIMESTAMP(3),
+  ADD COLUMN "attendanceReminderSentAt" TIMESTAMP(3);
+
+ALTER TABLE "SavedGameSearch"
+  ADD COLUMN "tournamentsOnly" BOOLEAN NOT NULL DEFAULT false;

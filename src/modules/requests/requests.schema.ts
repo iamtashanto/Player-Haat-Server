@@ -28,6 +28,7 @@ export const createRequestBody = z.strictObject({
   budgetMax: money.nullable().optional(),
   notes: z.string().trim().max(500).nullable().optional(),
   teamId: z.string().min(1).max(40).nullable().optional(),
+  tournamentId: z.string().min(1).max(40).optional(),
   kind: z.enum(["MATCH", "EVENT"]).optional().openapi({ description: "MATCH (default): players apply. EVENT: a recruiter's trial or camp — players tap 'interested'. Events are for recruiters and need a `title`." }),
   joinMode: z.enum(["APPROVAL", "OPEN_JOIN"]).optional().openapi({ description: "APPROVAL (default): you accept each applicant. OPEN_JOIN: players are in as soon as they join, until the game is full (matches only)." }),
   title: z.string().trim().min(3).max(80).nullable().optional().openapi({ description: "Required for events, e.g. 'Under-17 trial, Barishal'." }),
@@ -68,11 +69,16 @@ export const updateRequestBody = z
   .refine((b) => (b.venueLat === undefined) === (b.venueLng === undefined) && (b.venueLat === null) === (b.venueLng === null), { message: "Send both venueLat and venueLng (or null for both)", path: ["venueLng"] })
   .refine((b) => Object.keys(b).length > 0, "Send at least one field");
 
+export const confirmAttendanceBody = z.strictObject({
+  matchAt: z.string().datetime({ offset: true }),
+  venueText: z.string().min(1).max(200),
+});
 export const requestParams = z.object({ id: z.string().min(1).max(40) });
 
 export const feedQuery = pageQuery
   .extend({
     sportId: qid.optional(),
+    tournamentId: z.string().min(1).max(40).optional(),
     position: z.string().trim().min(1).max(20).optional().openapi({ description: "Also matches requests open to any position. Requires sportId." }),
     districtId: qid.optional(),
     upazilaId: qid.optional(),
@@ -118,7 +124,11 @@ export const featuredQuery = z.object({
   limit: z.coerce.number().int().min(1).max(20).default(10),
 });
 
-export const mineQuery = pageQuery.extend({ status: z.enum(["OPEN", "FILLED", "CANCELLED", "COMPLETED"]).optional() });
+export const mineQuery = pageQuery.extend({
+  status: z.enum(["OPEN", "FILLED", "CANCELLED", "COMPLETED"]).optional(),
+  upcoming: z.stringbool().optional(),
+  kind: z.enum(["MATCH", "EVENT"]).optional(),
+});
 
 // ── OpenAPI ──
 const Ref = z.object({ id: z.number(), nameBn: z.string(), nameEn: z.string() });
@@ -128,6 +138,8 @@ const RequestItem = z
     status: z.enum(["OPEN", "FILLED", "CANCELLED", "COMPLETED"]),
     sport: z.object({ id: z.number(), code: z.string(), nameBn: z.string(), nameEn: z.string() }),
     matchAt: z.string().datetime(),
+    tournament: z.object({ id: z.string(), name: z.string() }).nullable(),
+    recruitmentClosed: z.boolean(),
     venueText: z.string(),
     location: z.object({ district: Ref, upazila: Ref, union: Ref.nullable() }),
     positionsNeeded: z.array(z.string()),
@@ -147,7 +159,7 @@ const RequestItem = z
     boostedUntil: z.string().datetime().nullable().openapi({ description: "Set while a paid boost is running; boosted requests appear in /requests/featured." }),
     interested: z.object({ count: z.number().int(), preview: z.array(z.object({ profileId: z.string(), name: z.string(), avatarUrl: z.string().nullable() })) }).openapi({ description: "People who applied / tapped 'interested' (pending or accepted). `preview` lists a few visible players, newest first, for events." }),
     isOwner: z.boolean(),
-    myApplication: z.object({ id: z.string(), status: z.enum(["PENDING", "ACCEPTED", "REJECTED", "WITHDRAWN", "WAITLISTED"]), waitlistPosition: z.number().int().optional().openapi({ description: "1 = next in line. Only while WAITLISTED." }) }).nullable(),
+    myApplication: z.object({ id: z.string(), attendanceConfirmedAt: z.string().datetime().optional(), status: z.enum(["PENDING", "ACCEPTED", "REJECTED", "WITHDRAWN", "WAITLISTED"]), waitlistPosition: z.number().int().optional().openapi({ description: "1 = next in line. Only while WAITLISTED." }) }).nullable(),
     pin: z.object({ lat: z.number(), lng: z.number() }).nullable().openapi({ description: "The ground's pin, when the organiser set one." }),
     areaCentre: z.object({ lat: z.number(), lng: z.number() }).nullable().openapi({ description: "Centre of the game's upazila (or district): where to centre a map when there is no pin. Approximate." }),
     isTurf: z.boolean(),
@@ -200,3 +212,15 @@ registerRoute({ method: "get", path: "/requests/map", tag: T, summary: "Open gam
 registerRoute({ method: "get", path: "/public/requests/map", tag: "Public", summary: "Open games as map points (signed out)", description: "Same as `GET /requests/map` without sign-in.", query: mapQuery, response: z.array(MapGame), errors: [422] });
 registerRoute({ method: "get", path: "/requests/{id}/weather", tag: T, summary: "Rain outlook for the game", description: "From Open-Meteo, for the centre of the game's area (no user data is sent). `null` when the match is past, more than 14 days away, or the forecast can't be fetched.", auth: true, params: requestParams, response: z.object({ level: z.enum(["LIKELY", "POSSIBLE", "UNLIKELY"]), rainChance: z.number().int().openapi({ description: "Highest chance of rain, percent, during the two hours of play." }), rainMm: z.number() }).nullable(), errors: [404] });
 registerRoute({ method: "post", path: "/requests/{id}/complete", tag: T, summary: "Mark the match completed", description: "Only after the match time and with at least one accepted player. Starts the 7-day rating window.", auth: true, params: requestParams, response: RequestItem, errors: [403, 404, 409] });
+
+registerRoute({
+  method: "put", path: "/requests/{id}/attendance-confirmation", tag: T, auth: true,
+  summary: "Confirm attendance at the current time and venue as an accepted player",
+  params: requestParams, body: confirmAttendanceBody, response: z.object({ attendanceConfirmedAt: z.string().datetime() }),
+  errors: [403, 404, 409, 422],
+});
+registerRoute({
+  method: "get", path: "/requests/{id}/previous-players", tag: T, auth: true,
+  summary: "Find eligible players who attended a previous match with this organiser",
+  params: requestParams, query: pageQuery, response: z.array(z.record(z.string(), z.unknown())), errors: [403, 404, 409, 422],
+});

@@ -3,6 +3,7 @@ import { AppError } from "../../lib/errors.js";
 import { dhakaTimeToday, endOfDhakaDay } from "../../lib/dhaka-time.js";
 import { prisma } from "../../lib/prisma.js";
 import { runInBackground } from "../notifications/notifier.js";
+import { MAX_DAYS_AHEAD } from "../requests/requests.schema.js";
 import { notifyNearbyAvailable } from "../notifications/triggers.js";
 
 export interface AvailabilityInput {
@@ -81,6 +82,54 @@ export async function availableAmong(profileIds: string[], now = new Date()): Pr
 
 /** Job: rows past their window are already invisible to readers; this just keeps the table small. */
 export async function sweepExpiredAvailability(now = new Date()) {
-  const { count } = await prisma.playerAvailability.deleteMany({ where: { endsAt: { lte: now } } });
+  const where = { endsAt: { lte: now } };
+  const [today, scheduled] = await prisma.$transaction([
+    prisma.playerAvailability.deleteMany({ where }),
+    prisma.playerAvailabilityWindow.deleteMany({ where }),
+  ]);
+  const count = today.count + scheduled.count;
   return count ? { deleted: count } : null;
+}
+
+const windowView = (r: { id: string; sportId: number; startsAt: Date; endsAt: Date }) => ({ id: r.id, ...view(r) });
+
+export async function listWindows(userId: string) {
+  const profileId = await profileIdOf(userId);
+  const rows = await prisma.playerAvailabilityWindow.findMany({
+    where: { profileId, endsAt: { gt: new Date() } },
+    orderBy: [{ startsAt: "asc" }, { id: "asc" }],
+  });
+  return rows.map(windowView);
+}
+
+export async function addWindow(userId: string, input: { sportId: number; startsAt: string; endsAt: string }) {
+  const profileId = await profileIdOf(userId);
+  const startsAt = new Date(input.startsAt);
+  const endsAt = new Date(input.endsAt);
+  const now = new Date();
+  if (startsAt <= now || endsAt <= startsAt || endsAt.getTime() - startsAt.getTime() > 86_400_000 ||
+      endsAt.getTime() > now.getTime() + MAX_DAYS_AHEAD * 86_400_000) {
+    throw AppError.badRequest("AVAILABILITY_WINDOW_INVALID", "Choose an upcoming window up to 24 hours long within the next 120 days");
+  }
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "PlayerProfile" WHERE id = ${profileId} FOR UPDATE`;
+    const exists = await tx.playerSport.findUnique({
+      where: { profileId_sportId: { profileId, sportId: input.sportId }, isVisible: true, hiddenByAdminAt: null }, select: { id: true },
+    });
+    if (!exists) throw AppError.badRequest("AVAILABILITY_SPORT_NOT_ADDED", "Choose a public sport on your profile");
+    const key = { profileId, sportId: input.sportId, startsAt, endsAt };
+    const unique = { profileId_sportId_startsAt_endsAt: key };
+    const existing = await tx.playerAvailabilityWindow.findUnique({ where: unique });
+    if (existing) return windowView(existing);
+    if (await tx.playerAvailabilityWindow.count({ where: { profileId, endsAt: { gt: now } } }) >= 30) {
+      throw AppError.badRequest("AVAILABILITY_WINDOW_INVALID", "Remove a saved time before adding more than 30 windows");
+    }
+    return windowView(await tx.playerAvailabilityWindow.create({ data: key }));
+  });
+}
+
+export async function removeWindow(userId: string, id: string) {
+  const profileId = await profileIdOf(userId);
+  const { count } = await prisma.playerAvailabilityWindow.deleteMany({ where: { profileId, id } });
+  return { removed: count > 0 };
 }

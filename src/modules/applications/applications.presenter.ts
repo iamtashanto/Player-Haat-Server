@@ -13,14 +13,16 @@ export const myApplicationInclude = {
 } satisfies Prisma.ApplicationInclude;
 export type MyApplicationRow = Prisma.ApplicationGetPayload<{ include: typeof myApplicationInclude }>;
 
-const base = (a: { id: string; status: string; proposedRate: number | null; message: string | null; createdAt: Date; respondedAt: Date | null; feePaidAt?: Date | null }) => ({
+const base = (a: { id: string; status: string; proposedRate: number | null; invitedPosition: string | null; message: string | null; createdAt: Date; respondedAt: Date | null; feePaidAt?: Date | null; attendanceConfirmedAt: Date | null }) => ({
   id: a.id,
   status: a.status,
   proposedRate: a.proposedRate,
+  invitedPosition: a.invitedPosition,
   message: a.message,
   createdAt: a.createdAt.toISOString(),
   respondedAt: a.respondedAt?.toISOString() ?? null,
   feePaidAt: a.feePaidAt?.toISOString() ?? null,
+  attendanceConfirmedAt: a.attendanceConfirmedAt?.toISOString() ?? null,
 });
 
 /** The poster's view of an applicant. The player's phone appears only after they've been accepted. */
@@ -39,7 +41,7 @@ export function toMyApplication(a: MyApplicationRow, blocked = false) {
   const { phone, ...creator } = a.request.createdBy;
   return {
     ...base(a),
-    request: toRequest({ ...a.request, createdBy: creator }, { viewerId: a.playerId, myApplications: new Map([[a.requestId, { id: a.id, status: a.status as "ACCEPTED", feePaid: !!a.feePaidAt }]]) }),
+    request: toRequest({ ...a.request, createdBy: creator }, { viewerId: a.playerId, myApplications: new Map([[a.requestId, { id: a.id, status: a.status as "ACCEPTED", feePaid: !!a.feePaidAt, attendanceConfirmedAt: a.attendanceConfirmedAt }]]) }),
     ...(a.status === "ACCEPTED" && !blocked && { contact: { phone } }),
   };
 }

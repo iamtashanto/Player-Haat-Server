@@ -113,6 +113,7 @@ export const searchQuery = z
   .object({
     sportId: id.optional(),
     position: z.string().trim().min(1).max(20).optional().openapi({ description: "Position code; requires sportId." }),
+    positionsAny: z.string().regex(/^[A-Za-z0-9_-]{1,20}(,[A-Za-z0-9_-]{1,20}){0,5}$/).optional().openapi({ description: "Comma-separated position codes; matches any of them in the selected sport." }),
     districtId: id.optional(),
     upazilaId: id.optional(),
     unionId: id.optional(),
@@ -126,7 +127,8 @@ export const searchQuery = z
     statsVerified: z.stringbool().optional().openapi({ description: "true = only sport profiles whose stats an admin has verified." }),
     q: z.string().trim().min(2).max(60).optional().openapi({ description: "Part of the player's name." }),
     availabilityDay: z.enum(WEEKDAYS).optional(),
-    sort: z.enum(["rating", "active", "near"]).default("rating").openapi({ description: "`near` ranks same union, then same upazila, then same district, then the rest (rating breaks ties); needs `nearDistrictId`. The client passes the area ids it detected: no coordinates are sent or stored." }),
+    matchAt: z.string().datetime({ offset: true }).optional(),
+    sort: z.enum(["rating", "active", "near", "fit"]).default("rating").openapi({ description: "`near` ranks same union, then same upazila, then same district, then the rest (rating breaks ties); needs `nearDistrictId`. The client passes the area ids it detected: no coordinates are sent or stored." }),
     availableToday: z.stringbool().optional().openapi({ description: "true = only players who marked themselves available right now (with `sportId`, for that sport)." }),
     nearDistrictId: id.optional(),
     nearUpazilaId: id.optional(),
@@ -134,7 +136,8 @@ export const searchQuery = z
     cursor: z.string().max(300).optional(),
     limit: z.coerce.number().int().min(1).max(50).default(20),
   })
-  .refine((q) => !q.position || q.sportId !== undefined, { message: "position requires sportId", path: ["position"] })
+  .refine((q) => !(q.position || q.positionsAny) || q.sportId !== undefined, { message: "position requires sportId", path: ["position"] })
+  .refine((q) => q.sort !== "fit" || !!q.matchAt, { message: "sort=fit requires matchAt", path: ["matchAt"] })
   .refine((q) => q.sort !== "near" || q.nearDistrictId !== undefined, { message: "sort=near requires nearDistrictId", path: ["nearDistrictId"] })
   .refine((q) => q.rateMin === undefined || q.rateMax === undefined || q.rateMin <= q.rateMax, {
     message: "rateMin must be ≤ rateMax",
@@ -187,6 +190,7 @@ const PlayerCard = z
       })
       .openapi({ description: "Shown the same everywhere a player appears: games played, attendance, no-shows and average rating." }),
     availableToday: z.boolean().openapi({ description: "true while the player's \"available today\" window is open." }),
+    matchAvailability: z.enum(["DECLARED", "USUAL", "UNKNOWN"]).optional(),
     matchedSportIds: z.array(z.number().int()).openapi({ description: "Search only: the sport profiles that satisfied the sport-level filters (empty when none were used)." }),
   })
   .openapi("PlayerCard");
@@ -255,3 +259,14 @@ const AvailabilityList = z.object({ items: z.array(z.object({ sportId: z.number(
 registerRoute({ method: "get", path: "/players/me/availability", tag: T, summary: "Am I available to play today?", auth: true, response: AvailabilityList, errors: [404] });
 registerRoute({ method: "put", path: "/players/me/availability", tag: T, summary: "Mark myself available today (per sport, optional window)", description: "Replaces the previous set. Expires at the window end, or midnight Asia/Dhaka.", auth: true, body: availabilityBody, response: AvailabilityList, errors: [400, 404, 422] });
 registerRoute({ method: "delete", path: "/players/me/availability", tag: T, summary: "I'm not available any more", auth: true, response: AvailabilityList, errors: [404] });
+
+export const availabilityWindowBody = z.strictObject({
+  sportId: z.number().int().positive(),
+  startsAt: z.string().datetime({ offset: true }),
+  endsAt: z.string().datetime({ offset: true }),
+});
+export const availabilityWindowParams = z.object({ id: z.string().min(1).max(40) });
+const AvailabilityWindow = z.object({ id: z.string(), sportId: z.number().int(), startsAt: z.string().datetime(), endsAt: z.string().datetime() });
+registerRoute({ method: "get", path: "/players/me/availability/windows", tag: T, summary: "List my scheduled availability", auth: true, response: z.array(AvailabilityWindow), errors: [404] });
+registerRoute({ method: "post", path: "/players/me/availability/windows", tag: T, summary: "Add a scheduled availability window", auth: true, body: availabilityWindowBody, response: AvailabilityWindow, status: 201, errors: [400, 404, 422] });
+registerRoute({ method: "delete", path: "/players/me/availability/windows/{id}", tag: T, summary: "Remove one scheduled availability window", auth: true, params: availabilityWindowParams, response: z.object({ removed: z.boolean() }), errors: [404, 422] });

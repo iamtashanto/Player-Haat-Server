@@ -45,6 +45,13 @@ playersRoutes.put("/me/availability", validate({ body: s.availabilityBody }), as
 });
 playersRoutes.delete("/me/availability", async (req, res) => ok(res, await avail.clearMyAvailability(me(req))));
 
+const availabilityLimiter = createRateLimiter({ windowMs: 60_000, limit: 12 });
+playersRoutes.get("/me/availability/windows", async (req, res) => ok(res, await avail.listWindows(me(req))));
+playersRoutes.post("/me/availability/windows", availabilityLimiter, validate({ body: s.availabilityWindowBody }), async (req, res) =>
+  created(res, await avail.addWindow(me(req), valid<B<typeof s.availabilityWindowBody>>(req).body)));
+playersRoutes.delete("/me/availability/windows/:id", validate({ params: s.availabilityWindowParams }), async (req, res) =>
+  ok(res, await avail.removeWindow(me(req), valid<unknown, B<typeof s.availabilityWindowParams>>(req).params.id)));
+
 playersRoutes.post("/me/sports", validate({ body: s.addSportBody }), async (req, res) => {
   created(res, await svc.addSport(me(req), valid<B<typeof s.addSportBody>>(req).body));
 });

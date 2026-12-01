@@ -11,7 +11,7 @@ import { spendCredits } from "../billing/credits.service.js";
 import { announceNewRequest } from "./matching.service.js";
 import { notifyPromotions, promoteWaitlist } from "../applications/applications.service.js";
 import { lockRequest } from "./request-lock.js";
-import { toRequest, requestInclude, groundFeeShare, type RequestRow, type ViewerContext } from "./requests.presenter.js";
+import { toRequest, requestInclude, recruitingTournament, groundFeeShare, type RequestRow, type ViewerContext } from "./requests.presenter.js";
 import { MAX_DAYS_AHEAD, MAX_OPEN_REQUESTS, type createRequestBody, type featuredQuery, type mapQuery, type resultBody, type feedQuery, type mineQuery, type updateRequestBody } from "./requests.schema.js";
 
 type Tx = Prisma.TransactionClient;
@@ -32,7 +32,7 @@ async function viewerContext(viewerId: string, rows: RequestRow[], withPending =
   const [mine, pending, waiting, interestCounts, previewRows, paid] = await Promise.all([
     prisma.application.findMany({
       where: { playerId: viewerId, requestId: { in: ids } },
-      select: { id: true, requestId: true, status: true, waitlistedAt: true, createdAt: true, feePaidAt: true },
+      select: { id: true, requestId: true, status: true, waitlistedAt: true, createdAt: true, feePaidAt: true, attendanceConfirmedAt: true },
     }),
     withPending
       ? prisma.application.groupBy({
@@ -74,7 +74,7 @@ async function viewerContext(viewerId: string, rows: RequestRow[], withPending =
     waitlistCounts: new Map(waiting.map((w) => [w.requestId, w._count._all])),
     interest: new Map(interestCounts.map((c) => [c.requestId, { count: c._count._all, preview: previews.get(c.requestId) ?? [] }])),
     viewerId,
-    myApplications: new Map(mine.map((a) => [a.requestId, { id: a.id, feePaid: !!a.feePaidAt, status: a.status, ...(a.status === "WAITLISTED" && { waitlistPosition: position.get(a.requestId) ?? 1 }) }])),
+    myApplications: new Map(mine.map((a) => [a.requestId, { id: a.id, feePaid: !!a.feePaidAt, attendanceConfirmedAt: a.attendanceConfirmedAt, status: a.status, ...(a.status === "WAITLISTED" && { waitlistPosition: position.get(a.requestId) ?? 1 }) }])),
     pendingCounts: withPending ? new Map(pending.map((p) => [p.requestId, p._count._all])) : undefined,
     paidCounts: withPending ? new Map(paid.map((p) => [p.requestId, p._count._all])) : undefined,
   };
@@ -154,6 +154,7 @@ export async function createRequest(userId: string, input: z.infer<typeof create
     data: {
       createdById: userId,
       teamId: input.teamId ?? null,
+      tournamentId: input.tournamentId ?? null,
       sportId: input.sportId,
       matchAt,
       venueText: input.venueText,
@@ -188,10 +189,25 @@ export async function createRequest(userId: string, input: z.infer<typeof create
       throw AppError.conflict("SERIES_GAME_ALREADY_HANDLED", "This weekly game has already been handled");
     }
     return insert(tx);
-  }) : await insert(prisma);
+  }) : input.tournamentId ? await createTournamentOpening(input.tournamentId) : await insert(prisma);
 
   announceNewRequest(created.id);
   return presentOne(userId, created);
+
+  function createTournamentOpening(tournamentId: string) {
+    return prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Tournament" WHERE id = ${tournamentId} FOR UPDATE`;
+      const tournament = kind === "MATCH" && await tx.tournament.findFirst({
+        where: {
+          ...recruitingTournament, id: tournamentId, sportId: input.sportId, districtId: input.districtId, upazilaId: input.upazilaId,
+          OR: [{ createdById: userId }, ...(input.teamId ? [{ teams: { some: { teamId: input.teamId, team: { captainId: userId } } } }] : [])],
+        },
+        select: { id: true },
+      });
+      if (!tournament) throw AppError.invalid("tournamentId", "Choose an active tournament you organise or have entered with this team in the same area");
+      return insert(tx);
+    });
+  }
 }
 
 // ───────────────────────── map ─────────────────────────
@@ -264,7 +280,12 @@ export async function feed(viewerId: string, q: z.infer<typeof feedQuery>) {
     ...(q.upazilaId !== undefined && { upazilaId: q.upazilaId }),
     ...(q.unionId !== undefined && { unionId: q.unionId }),
     ...(q.isPaid !== undefined && { isPaid: q.isPaid }),
-    ...groundFeeFilter(q.hasGroundFee),
+    AND: [
+      groundFeeFilter(q.hasGroundFee),
+      q.tournamentId ? { tournamentId: q.tournamentId, tournament: recruitingTournament } : {
+        OR: [{ tournamentId: null }, { tournament: recruitingTournament }],
+      },
+    ],
     ...(q.kind && { kind: q.kind }),
     ...(q.turf !== undefined && { isTurf: q.turf }),
     // A request listing no positions is open to everyone, so it matches any position filter.
@@ -335,7 +356,8 @@ async function nearFeed(viewerId: string, where: Prisma.PlayerRequestWhereInput,
 
 export async function myRequests(userId: string, q: z.infer<typeof mineQuery>) {
   const rows = await prisma.playerRequest.findMany({
-    where: { createdById: userId, ...(q.status && { status: q.status }) },
+    where: { createdById: userId, ...(q.status && { status: q.status }), ...(q.kind && { kind: q.kind }),
+      ...(q.upcoming && { isHidden: false, matchAt: { gt: new Date() }, OR: [{ tournamentId: null }, { tournament: recruitingTournament }] }) },
     include: requestInclude,
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     ...cursorArgs(q.cursor, q.limit),
@@ -410,6 +432,12 @@ export async function updateRequest(userId: string, id: string, patch: z.infer<t
       },
       include: requestInclude,
     });
+    if (scheduleChanged) {
+      await tx.application.updateMany({
+        where: { requestId: id, status: "ACCEPTED" },
+        data: { attendanceConfirmedAt: null, attendanceReminderSentAt: null },
+      });
+    }
     if (patch.applyToSeries) {
       if (!r.seriesId) throw AppError.conflict("SERIES_UPDATE_REQUIRES_WEEKLY", "Make the game weekly before editing its recurring template");
       const local = new Date(updated.matchAt.getTime() + 6 * 60 * 60 * 1000);

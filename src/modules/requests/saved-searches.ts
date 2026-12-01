@@ -1,5 +1,5 @@
 import { Router } from "express";
-import type { PlayerRequest, Prisma } from "@prisma/client";
+import type { PlayerRequest, Prisma, Tournament } from "@prisma/client";
 import { z } from "../../lib/zod.js";
 import { AppError } from "../../lib/errors.js";
 import { created, ok, valid } from "../../lib/http.js";
@@ -14,6 +14,7 @@ const id = z.number().int().positive();
 const minute = z.number().int().min(0).max(1439);
 const body = z.strictObject({
   name: z.string().trim().min(1).max(60),
+  tournamentsOnly: z.boolean().optional(),
   sportId: id.nullable().optional(),
   districtId: id.nullable().optional(),
   upazilaId: id.nullable().optional(),
@@ -26,6 +27,9 @@ const body = z.strictObject({
   startMinute: minute.nullable().optional(),
   endMinute: minute.nullable().optional(),
 }).superRefine((b, ctx) => {
+  if (b.tournamentsOnly && (!b.districtId || [b.unionId, b.position, b.kind, b.isPaid, b.hasGroundFee, b.weekday, b.startMinute, b.endMinute].some((v) => v != null))) {
+    ctx.addIssue({ code: "custom", path: ["tournamentsOnly"], message: "Choose a district and use only sport and area for tournament alerts" });
+  }
   if (b.upazilaId != null && b.districtId == null) ctx.addIssue({ code: "custom", path: ["upazilaId"], message: "Choose a district first" });
   if (b.unionId != null && b.upazilaId == null) ctx.addIssue({ code: "custom", path: ["unionId"], message: "Choose an upazila first" });
   if (b.position && b.sportId == null) ctx.addIssue({ code: "custom", path: ["position"], message: "Choose a sport first" });
@@ -33,19 +37,21 @@ const body = z.strictObject({
     ctx.addIssue({ code: "custom", path: ["endMinute"], message: "Choose two different times" });
   }
 });
+const listQuery = z.object({ tournamentsOnly: z.stringbool().optional() });
 const params = z.object({ id: z.string().min(1).max(40) });
 const patch = z.strictObject({ enabled: z.boolean() });
 const limiter = createRateLimiter({ windowMs: 60_000, limit: 30 });
 const select = {
   id: true, name: true, sportId: true, districtId: true, upazilaId: true, unionId: true, position: true,
-  kind: true, isPaid: true, hasGroundFee: true, weekday: true, startMinute: true, endMinute: true, enabled: true,
+  tournamentsOnly: true, kind: true, isPaid: true, hasGroundFee: true, weekday: true, startMinute: true, endMinute: true, enabled: true,
 } satisfies Prisma.SavedGameSearchSelect;
 
 export const savedSearchRoutes = Router();
 
-savedSearchRoutes.get("/", async (req, res) => {
+savedSearchRoutes.get("/", validate({ query: listQuery }), async (req, res) => {
+  const { query } = valid<unknown, unknown, z.infer<typeof listQuery>>(req);
   const rows = await prisma.savedGameSearch.findMany({
-    where: { userId: authUser(req).userId }, select, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    where: { userId: authUser(req).userId, tournamentsOnly: query.tournamentsOnly ?? false }, select, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
   });
   const place = { id: true, nameBn: true, nameEn: true } as const;
   const [districts, upazilas, unions] = await Promise.all([
@@ -117,13 +123,14 @@ const placeRef = z.object({ id, nameBn: z.string(), nameEn: z.string() }).nullab
 const savedSearch = z.object({
   district: placeRef, upazila: placeRef, union: placeRef,
   id: z.string(),
+  tournamentsOnly: z.boolean(),
   name: z.string(),
   sportId: id.nullable(), districtId: id.nullable(), upazilaId: id.nullable(), unionId: id.nullable(),
   position: z.string().nullable(), kind: z.enum(["MATCH", "EVENT"]).nullable(), isPaid: z.boolean().nullable(), hasGroundFee: z.boolean().nullable(),
   weekday: z.number().int().nullable(), startMinute: minute.nullable(), endMinute: minute.nullable(), enabled: z.boolean(),
 });
 const route = { tag: "Saved searches", auth: true } as const;
-registerRoute({ ...route, method: "get", path: "/saved-searches", summary: "List my saved game alerts", response: z.array(savedSearch) });
+registerRoute({ ...route, method: "get", path: "/saved-searches", summary: "List my saved game alerts or saved tournament alerts", query: listQuery, response: z.array(savedSearch) });
 registerRoute({ ...route, method: "post", path: "/saved-searches", summary: "Save a game alert (day and time in Asia/Dhaka)", body, response: savedSearch, status: 201, errors: [409, 422] });
 registerRoute({ ...route, method: "patch", path: "/saved-searches/{id}", summary: "Pause or resume a game alert", params, body: patch, response: savedSearch, errors: [404, 422] });
 registerRoute({ ...route, method: "put", path: "/saved-searches/{id}", summary: "Replace my saved game alert criteria", params, body, response: savedSearch, errors: [404, 422] });
@@ -138,6 +145,7 @@ export async function savedSearchRecipients(r: PlayerRequest) {
   const rows = await prisma.savedGameSearch.findMany({
     where: {
       enabled: true,
+      tournamentsOnly: false,
       userId: { not: r.createdById },
       user: { status: "ACTIVE" },
       AND: [
@@ -156,6 +164,22 @@ export async function savedSearchRecipients(r: PlayerRequest) {
           { OR: [{ weekday: null }, { weekday: day }], startMinute: { lte: minuteOfDay, gt: search.endMinute } },
           { OR: [{ weekday: null }, { weekday: previousDay }], endMinute: { gt: minuteOfDay, lt: search.startMinute } },
         ] },
+      ],
+    },
+    distinct: ["userId"],
+    select: { userId: true },
+  });
+  return rows.map((r) => r.userId);
+}
+
+export async function savedTournamentRecipients(t: Pick<Tournament, "createdById" | "sportId" | "districtId" | "upazilaId">) {
+  const rows = await prisma.savedGameSearch.findMany({
+    where: {
+      enabled: true, tournamentsOnly: true, districtId: t.districtId,
+      userId: { not: t.createdById }, user: { status: "ACTIVE" },
+      AND: [
+        { OR: [{ sportId: null }, { sportId: t.sportId }] },
+        { OR: [{ upazilaId: null }, { upazilaId: t.upazilaId }] },
       ],
     },
     distinct: ["userId"],

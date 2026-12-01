@@ -33,3 +33,22 @@ invitesRoutes.get("/received", requireRole("PLAYER"), validate({ query: s.invite
 invitesRoutes.post("/:id/accept", requireRole("PLAYER"), actLimiter, validate({ params: s.inviteParams }), async (req, res) => ok(res, await svc.acceptInvite(me(req), idOf(req))));
 invitesRoutes.post("/:id/decline", requireRole("PLAYER"), actLimiter, validate({ params: s.inviteParams }), async (req, res) => ok(res, await svc.declineInvite(me(req), idOf(req))));
 invitesRoutes.post("/:id/withdraw", requireRole("RECRUITER"), actLimiter, validate({ params: s.inviteParams }), async (req, res) => ok(res, await svc.withdrawInvite(me(req), idOf(req))));
+
+invitesRoutes.post("/matches", sendLimiter, validate({ body: s.createMatchInviteBody }), async (req, res) => {
+  created(res, await svc.createMatchInvite(me(req), valid<B<typeof s.createMatchInviteBody>>(req).body));
+});
+for (const [side, list] of [["sent", svc.listSent], ["received", svc.listReceived]] as const) {
+  invitesRoutes.get(`/inbox/${side}`, validate({ query: s.invitesQuery }), async (req, res) => {
+    const { query } = valid<unknown, unknown, B<typeof s.invitesQuery>>(req);
+    const { items, nextCursor } = await list(me(req), query);
+    ok(res, items, { nextCursor, limit: query.limit });
+  });
+}
+invitesRoutes.post("/inbox/:id/accept", actLimiter, validate({ params: s.inviteParams, body: s.answerInviteBody }), async (req, res) => {
+  ok(res, await svc.acceptInvite(me(req), idOf(req), valid<B<typeof s.answerInviteBody>>(req).body));
+});
+for (const [action, transition] of [["decline", svc.declineInvite], ["withdraw", svc.withdrawInvite]] as const) {
+  invitesRoutes.post(`/inbox/:id/${action}`, actLimiter, validate({ params: s.inviteParams }), async (req, res) => {
+    ok(res, await transition(me(req), idOf(req)));
+  });
+}

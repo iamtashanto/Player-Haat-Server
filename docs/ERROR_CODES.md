@@ -10,7 +10,7 @@ Every error response has this shape — the app should translate `error.code`, n
 
 `VALIDATION_ERROR` (422) carries `details: [{ path, code, message }]`, one per bad field.
 
-218 codes. Messages are developer-facing English and may change; **codes are stable**.
+220 codes. Messages are developer-facing English and may change; **codes are stable**.
 
 ## ADMIN
 
@@ -29,8 +29,8 @@ Every error response has this shape — the app should translate `error.code`, n
 
 | Code | HTTP | Developer message | Raised in |
 |---|---|---|---|
-| `APPLICATION_EXISTS` | 409 | You already applied (… | `modules/applications/applications.service.ts` |
-| `APPLICATION_NOT_ACCEPTED` | 409 | Only accepted players have a share to pay | `modules/applications/applications.service.ts` |
+| `APPLICATION_EXISTS` | 409 | You already applied (… | `modules/applications/applications.service.ts`, `modules/invites/invites.service.ts` |
+| `APPLICATION_NOT_ACCEPTED` | 409 | Only accepted players have a share to pay | `modules/applications/applications.service.ts`, `modules/requests/roster-followup.ts` |
 | `APPLICATION_NOT_FOUND` | 404 | Application not found | `modules/applications/applications.service.ts` |
 | `APPLICATION_NOT_PENDING` | 409 | Application is… | `modules/applications/applications.service.ts` |
 
@@ -41,6 +41,7 @@ Every error response has this shape — the app should translate `error.code`, n
 | `ATTENDANCE_ALREADY_MARKED` | 409 | The organiser already marked your attendance | `modules/series/weekly-roster.ts` |
 | `ATTENDANCE_ALREADY_RATED` | 409 | You already reviewed this player; a no-show can't be added | `modules/games/games.service.ts` |
 | `ATTENDANCE_CONFLICT` | 409 | This player was marked as having attended | `modules/ratings/ratings.service.ts` |
+| `ATTENDANCE_MATCH_CHANGED` | 409 | The match time or venue changed. Review it before confirming. | `modules/requests/roster-followup.ts` |
 | `ATTENDANCE_WINDOW_CLOSED` | 409 | Attendance can be marked for… | `modules/games/games.service.ts` |
 
 ## AUTH
@@ -215,6 +216,7 @@ Every error response has this shape — the app should translate `error.code`, n
 | `INVITE_ALREADY_PENDING` | 409 | You've already invited this player; wait for their answer | `modules/invites/invites.service.ts` |
 | `INVITE_COOLDOWN` | 409 | This player declined recently; try again after… | `modules/invites/invites.service.ts` |
 | `INVITE_LIMIT` | 429 | You can send up to… | `modules/invites/invites.service.ts` |
+| `INVITE_MATCH_CHANGED` | 409 | The match time or venue changed. Review the invitation before accepting. | `modules/invites/invites.service.ts` |
 | `INVITE_NOT_FOUND` | 404 | Invitation not found | `modules/invites/invites.service.ts` |
 | `INVITE_NOT_PENDING` | 409 | This invitation is already… | `modules/invites/invites.service.ts` |
 | `INVITE_UNAVAILABLE` | 403 | This invitation is unavailable | `modules/invites/invites.service.ts` |
@@ -352,10 +354,10 @@ Every error response has this shape — the app should translate `error.code`, n
 | `REQUEST_LIMIT` | 409 | You can have at most… | `modules/requests/requests.service.ts` |
 | `REQUEST_NO_ACCEPTED_PLAYERS` | 409 | No players were accepted — cancel the request instead | `modules/requests/requests.service.ts` |
 | `REQUEST_NOT_COMPLETED` | 409 | You can rate once the poster marks the match completed | `modules/ratings/ratings.service.ts` |
-| `REQUEST_NOT_FOUND` | 404 | Request not found | `modules/admin/admin.service.ts`, `modules/applications/applications.service.ts`, `modules/games/games.service.ts`, `modules/public/public.routes.ts`, `modules/ratings/ratings.service.ts`, `modules/requests/request-lock.ts`, `modules/requests/requests.service.ts` |
+| `REQUEST_NOT_FOUND` | 404 | Request not found | `modules/admin/admin.service.ts`, `modules/applications/applications.service.ts`, `modules/games/games.service.ts`, `modules/public/public.routes.ts`, `modules/ratings/ratings.service.ts`, `modules/requests/request-lock.ts`, `modules/requests/requests.service.ts`, `modules/requests/roster-followup.ts` |
 | `REQUEST_NOT_HIDDEN` | 409 | Not hidden | `modules/admin/admin.service.ts` |
-| `REQUEST_NOT_OPEN` | 409 | This request is… | `modules/applications/applications.service.ts`, `modules/games/games.service.ts`, `modules/requests/requests.service.ts` |
-| `REQUEST_NOT_OWNER` | 403 | Only the poster can see applicants | `modules/applications/applications.service.ts`, `modules/games/games.service.ts`, `modules/requests/requests.service.ts`, `modules/series/series.service.ts`, `modules/series/weekly-roster.ts` |
+| `REQUEST_NOT_OPEN` | 409 | Recruitment for this tournament is closed | `modules/applications/applications.service.ts`, `modules/games/games.service.ts`, `modules/invites/invites.service.ts`, `modules/requests/requests.service.ts`, `modules/requests/roster-followup.ts` |
+| `REQUEST_NOT_OWNER` | 403 | Only the poster can see applicants | `modules/applications/applications.service.ts`, `modules/games/games.service.ts`, `modules/requests/requests.service.ts`, `modules/requests/roster-followup.ts`, `modules/series/series.service.ts`, `modules/series/weekly-roster.ts` |
 | `REQUEST_NOT_STARTED` | 409 | The game hasn't started yet | `modules/games/games.service.ts`, `modules/requests/requests.service.ts` |
 | `REQUEST_OWN` | 403 | You can't apply to your own request | `modules/applications/applications.service.ts` |
 

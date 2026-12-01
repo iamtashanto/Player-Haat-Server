@@ -20,6 +20,8 @@ const Base = {
   id: z.string(),
   status,
   proposedRate: z.number().nullable(),
+  attendanceConfirmedAt: z.string().datetime().nullable(),
+  invitedPosition: z.string().nullable(),
   message: z.string().nullable(),
   createdAt: z.string().datetime(),
   respondedAt: z.string().datetime().nullable(),

@@ -130,6 +130,14 @@ const templates: Record<NotificationType, Template> = {
     title: l === "bn" ? "ম্যাচের ফল তোলা হয়েছে" : "Match result is in",
     body: [p.text, line(p, l)].filter(Boolean).join(" · "),
   }),
+  SAVED_TOURNAMENT_MATCH: (p, l) => ({
+    title: l === "bn" ? "আপনার এলাকায় নতুন টুর্নামেন্ট" : "New tournament in your area",
+    body: [p.heading, line(p, l)].filter(Boolean).join(" · "),
+  }),
+  ATTENDANCE_CONFIRMATION_REMINDER: (p, l) => ({
+    title: l === "bn" ? "ম্যাচে আসতে পারবেন কি না জানান" : "Confirm if you can make the match",
+    body: line(p, l),
+  }),
   SAVED_SEARCH_MATCH: (p, l) => ({
     title: l === "bn" ? "সেভ করা খোঁজে নতুন খেলা" : "New game for your saved search",
     body: line(p, l),

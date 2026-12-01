@@ -6,6 +6,8 @@ import { createRateLimiter } from "../../middlewares/rate-limit.js";
 import { validate } from "../../middlewares/validate.js";
 import * as s from "./requests.schema.js";
 import * as svc from "./requests.service.js";
+import { confirmAttendance, previousPlayers } from "./roster-followup.js";
+import { pageQuery } from "../../lib/pagination.js";
 import { outlookForRequest } from "../weather/weather.service.js";
 
 
@@ -37,6 +39,14 @@ requestsRoutes.get("/", feedLimiter, validate({ query: s.feedQuery }), async (re
   const { query } = valid<unknown, unknown, z.infer<typeof s.feedQuery>>(req);
   const { items, nextCursor } = await svc.feed(me(req), query);
   ok(res, items, { nextCursor, limit: query.limit });
+});
+requestsRoutes.get("/:id/previous-players", feedLimiter, validate({ params: s.requestParams, query: pageQuery }), async (req, res) => {
+  const { query } = valid<unknown, unknown, z.infer<typeof pageQuery>>(req);
+  const { items, nextCursor } = await previousPlayers(me(req), idOf(req), query);
+  ok(res, items, { limit: query.limit, nextCursor });
+});
+requestsRoutes.put("/:id/attendance-confirmation", mutateLimiter, validate({ params: s.requestParams, body: s.confirmAttendanceBody }), async (req, res) => {
+  ok(res, await confirmAttendance(me(req), idOf(req), valid<z.infer<typeof s.confirmAttendanceBody>>(req).body));
 });
 requestsRoutes.get("/:id", validate({ params: s.requestParams }), async (req, res) => ok(res, await svc.getRequest(me(req), idOf(req))));
 

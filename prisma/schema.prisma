@@ -203,6 +203,8 @@ enum NotificationType {
   TEAM_JOINED
   SYSTEM
   NEARBY_AVAILABLE // someone near you is free to play today
+  ATTENDANCE_CONFIRMATION_REMINDER
+  SAVED_TOURNAMENT_MATCH
   GAME_REMINDER // 2 hours before, and the morning of
   REQUEST_FILLED // the game you applied to is now full
   GAME_MESSAGE // a message in a game's group chat
@@ -626,6 +628,19 @@ model PlayerAvailability {
   @@index([endsAt])
 }
 
+model PlayerAvailabilityWindow {
+  id        String   @id @default(cuid())
+  profileId String
+  sportId   Int
+  startsAt  DateTime
+  endsAt    DateTime
+
+  playerSport PlayerSport @relation(fields: [profileId, sportId], references: [profileId, sportId], onDelete: Cascade)
+
+  @@unique([profileId, sportId, startsAt, endsAt])
+  @@index([endsAt])
+}
+
 model PlayerSport {
   id            String         @id @default(cuid())
   profileId     String
@@ -662,6 +677,7 @@ model PlayerSport {
 
   profile       PlayerProfile         @relation(fields: [profileId], references: [id], onDelete: Cascade)
   sport         Sport                 @relation(fields: [sportId], references: [id])
+  availabilityWindows PlayerAvailabilityWindow[]
   achievements  PlayerAchievement[]
   verifications VerificationRequest[]
 
@@ -791,6 +807,7 @@ model PlayerRequest {
   id              String        @id @default(cuid())
   createdById     String
   teamId          String?
+  tournamentId    String?
   sportId         Int
   matchAt         DateTime
   venueText       String
@@ -821,6 +838,7 @@ model PlayerRequest {
   district       District      @relation(fields: [districtId], references: [id])
   upazila        Upazila       @relation(fields: [upazilaId], references: [id])
   union          Union?        @relation(fields: [unionId], references: [id])
+  tournament     Tournament?   @relation(fields: [tournamentId], references: [id], onDelete: SetNull)
   applications   Application[]
   ratings        Rating[]
   invites        Invite[]
@@ -851,6 +869,7 @@ model PlayerRequest {
   @@index([positionsNeeded], type: Gin)
   @@index([teamId])
   @@index([opponentTeamId])
+  @@index([tournamentId, status, matchAt])
 }
 
 /// A weekly game ("Friday football"): the same ground, day and time every week. A job posts the next game once the
@@ -970,6 +989,7 @@ enum TournamentStatus {
 /// A knockout tournament: team captains register, the organiser starts it (the bracket is drawn), then enters scores
 /// and winners move on until there is a champion.
 model Tournament {
+  recruitingPosts PlayerRequest[]
   id             String           @id @default(cuid())
   createdById    String
   name           String
@@ -1032,6 +1052,9 @@ model Application {
   requestId          String
   playerId           String // User.id of the applicant
   proposedRate       Int?
+  invitedPosition    String?
+  attendanceConfirmedAt DateTime?
+  attendanceReminderSentAt DateTime?
   message            String?
   status             ApplicationStatus @default(PENDING)
   respondedAt        DateTime?
@@ -1045,6 +1068,7 @@ model Application {
 
   request PlayerRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
   player  User          @relation(fields: [playerId], references: [id])
+  invites Invite[]
 
   @@unique([requestId, playerId])
   @@index([requestId, status, waitlistedAt])
@@ -1369,6 +1393,10 @@ model Invite {
   sportId     Int?
   requestId   String?
   message     String?
+  rosterInvite Boolean     @default(false)
+  position     String?
+  offeredRate  Int?
+  applicationId String?
   status      InviteStatus @default(PENDING)
   respondedAt DateTime?
   createdAt   DateTime     @default(now())
@@ -1378,7 +1406,10 @@ model Invite {
   profile   PlayerProfile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
   request   PlayerRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
 
-  // A partial unique index (one PENDING invite per recruiter + player) lives in the migration.
+  application Application? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+
+  // Partial unique indexes for legacy contact invites and match-specific invites live in the migration.
+  @@index([applicationId])
   @@index([profileId, status, createdAt(sort: Desc)])
   @@index([recruiterId, createdAt(sort: Desc)])
   @@index([requestId])
@@ -1578,6 +1609,7 @@ model SavedGameSearch {
   kind        RequestKind?
   isPaid      Boolean?
   hasGroundFee Boolean?
+  tournamentsOnly Boolean @default(false)
   weekday     Int?
   startMinute Int?
   endMinute   Int?

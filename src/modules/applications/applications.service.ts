@@ -7,7 +7,7 @@ import { cardExtras } from "../players/reliability.service.js";
 import { notify, runInBackground } from "../notifications/notifier.js";
 import { notifyFilled } from "../notifications/triggers.js";
 import { lockRequest } from "../requests/request-lock.js";
-import type { RequestRow } from "../requests/requests.presenter.js";
+import { tournamentAllowsRecruiting, type RequestRow } from "../requests/requests.presenter.js";
 import {
   applicantInclude,
   myApplicationInclude,
@@ -26,6 +26,7 @@ const loadApplicant = async (id: string) => {
 
 /** Requests that must not accept (more) people. Order matters: the most specific reason wins. */
 function assertAcceptingPeople(r: RequestRow) {
+  if (!tournamentAllowsRecruiting(r.tournament)) throw AppError.conflict("REQUEST_NOT_OPEN", "Recruitment for this tournament is closed");
   if (r.status === "FILLED") throw AppError.conflict("REQUEST_FILLED", "This request is already filled");
   if (r.status !== "OPEN") throw AppError.conflict("REQUEST_NOT_OPEN", `This request is ${r.status.toLowerCase()}`);
   if (r.matchAt.getTime() <= Date.now()) throw AppError.conflict("REQUEST_EXPIRED", "This match has already started");
@@ -41,6 +42,7 @@ export interface Promotion { playerId: string; applicationId: string; instant: b
  * notifies after commit.
  */
 export async function promoteWaitlist(tx: Tx, request: RequestRow): Promise<Promotion[]> {
+  if (!tournamentAllowsRecruiting(request.tournament)) return [];
   if (request.kind !== "MATCH" || request.matchAt.getTime() <= Date.now() || (request.status !== "OPEN" && request.status !== "FILLED")) return [];
   let accepted = request.playersAccepted;
   let free = request.playersNeeded - accepted;
@@ -102,7 +104,7 @@ export async function apply(userId: string, requestId: string, input: z.infer<ty
     if (request.isHidden || !posterActive) throw AppError.notFound("REQUEST_NOT_FOUND", "Request not found");
     if (request.createdById === userId) throw AppError.forbidden("REQUEST_OWN", "You can't apply to your own request");
     // A full MATCH takes a waitlist place instead of turning the player away (events keep the old rule).
-    const waitlist = request.status === "FILLED" && request.kind === "MATCH" && request.matchAt.getTime() > Date.now();
+    const waitlist = tournamentAllowsRecruiting(request.tournament) && request.status === "FILLED" && request.kind === "MATCH" && request.matchAt.getTime() > Date.now();
     if (!waitlist) assertAcceptingPeople(request);
 
     const plays = await tx.playerSport.findUnique({
@@ -126,7 +128,7 @@ export async function apply(userId: string, requestId: string, input: z.infer<ty
     const respondedAt = instant ? new Date() : null;
     const waitlistedAt = waitlist ? new Date() : null;
     const application = existing
-      ? await tx.application.update({ where: { id: existing.id }, data: { status, proposedRate, message, respondedAt, waitlistedAt, attendance: null, attendanceMarkedAt: null } })
+      ? await tx.application.update({ where: { id: existing.id }, data: { status, proposedRate, invitedPosition: null, message, respondedAt, waitlistedAt, attendance: null, attendanceMarkedAt: null } })
       : await tx.application.create({ data: { requestId, playerId: userId, proposedRate, message, status, respondedAt, waitlistedAt } });
     if (instant) {
       const accepted = request.playersAccepted + 1;
@@ -262,7 +264,7 @@ export async function withdraw(userId: string, applicationId: string) {
     }
 
     const wasAccepted = app.status === "ACCEPTED";
-    await tx.application.update({ where: { id: app.id }, data: { status: "WITHDRAWN", respondedAt: new Date() } });
+    await tx.application.update({ where: { id: app.id }, data: { status: "WITHDRAWN", respondedAt: new Date(), attendanceConfirmedAt: null, attendanceReminderSentAt: null } });
     if (wasAccepted) {
       const accepted = Math.max(0, request.playersAccepted - 1);
       await tx.playerRequest.update({
@@ -271,6 +273,7 @@ export async function withdraw(userId: string, applicationId: string) {
         data: { playersAccepted: accepted, ...(request.status === "FILLED" && accepted < request.playersNeeded && { status: "OPEN" }) },
       });
     }
+    if (wasAccepted) await tx.invite.updateMany({ where: { applicationId: app.id }, data: { applicationId: null } });
     const promoted = wasAccepted ? await promoteWaitlist(tx, { ...request, playersAccepted: Math.max(0, request.playersAccepted - 1) }) : [];
     return { request, wasAccepted, changed: true, promoted };
   });

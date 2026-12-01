@@ -14,6 +14,8 @@ const BY_TYPE: Record<NotificationType, Category> = {
   REQUEST_FILLED: "games",
   WAITLIST_PROMOTED: "games",
   SAVED_SEARCH_MATCH: "games",
+  SAVED_TOURNAMENT_MATCH: "games",
+  ATTENDANCE_CONFIRMATION_REMINDER: "games",
   SERIES_GAME_POSTED: "games",
   RESULT_POSTED: "games",
   RAIN_ALERT: "games",
@@ -51,9 +53,10 @@ export function linkFor(type: NotificationType, d: Record<string, unknown>): str
     case "RATING_REMINDER":
       return s("requestId") ? `/rate/${s("requestId")}` : "/games";
     case "INVITE_RECEIVED":
+      return "/invites?tab=received";
     case "INVITE_ACCEPTED":
     case "INVITE_DECLINED":
-      return "/invites";
+      return "/invites?tab=sent";
     case "CONTACT_VIEWED":
     case "PROFILE_VIEWED":
       return "/me/viewers";
@@ -61,8 +64,11 @@ export function linkFor(type: NotificationType, d: Record<string, unknown>): str
       return "/players?availableToday=true";
     case "TEAM_JOINED":
       return s("teamId") ? `/team/${s("teamId")}` : "/teams";
-    case "VERIFICATION_RESULT":
+    case "SAVED_TOURNAMENT_MATCH":
     case "SYSTEM":
+      if (s("tournamentId")) return `/tournaments/${s("tournamentId")}`;
+      return "/alerts";
+    case "VERIFICATION_RESULT":
     case "ANNOUNCEMENT":
       return "/alerts";
     default:

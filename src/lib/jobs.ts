@@ -1,3 +1,4 @@
+import { sendAttendanceReminders } from "../modules/notifications/attendance-reminders.js";
 import { runQueue } from "../modules/notifications/queue.js";
 import { sendGameReminders } from "../modules/notifications/triggers.js";
 import { sweepExpiredAvailability } from "../modules/players/availability.service.js";
@@ -23,6 +24,7 @@ const HOUR = 60 * MINUTE;
 const jobs: Job[] = [
   { name: "push-queue", everyMs: 20_000, firstRunMs: 10_000, run: () => runQueue() },
   { name: "game-reminders", everyMs: 5 * MINUTE, firstRunMs: 45_000, run: () => sendGameReminders() },
+  { name: "attendance-reminders", everyMs: 5 * MINUTE, firstRunMs: MINUTE, run: () => sendAttendanceReminders() },
   { name: "weekly-games", everyMs: 30 * MINUTE, firstRunMs: 3 * MINUTE, run: () => postDueSeriesGames() },
   { name: "rain-alerts", everyMs: HOUR, firstRunMs: 6 * MINUTE, run: () => sendRainAlerts() },
   { name: "rating-reveal", everyMs: 15 * MINUTE, firstRunMs: 2 * MINUTE, run: () => revealExpired() },

@@ -1,10 +1,11 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import type { z } from "zod";
 import { AppError } from "../../lib/errors.js";
 import { cursorArgs, toPage } from "../../lib/pagination.js";
 import { prisma } from "../../lib/prisma.js";
 import { assertValidLocation, locationInclude } from "../locations/location.service.js";
-import { notify } from "../notifications/notifier.js";
+import { notify, runInBackground } from "../notifications/notifier.js";
+import { savedTournamentRecipients } from "../requests/saved-searches.js";
 import { MAX_DAYS_AHEAD } from "../requests/requests.schema.js";
 import { drawBracket, roundCount, bracketSize } from "./bracket.js";
 import { MAX_ACTIVE_PER_ORGANISER, type createTournamentBody, type scoreBody, type tournamentsQuery } from "./tournaments.schema.js";
@@ -61,13 +62,13 @@ async function present(t: Row, viewerId: string | null) {
   };
 }
 
-const load = async (id: string) => {
-  const t = await prisma.tournament.findUnique({ where: { id }, include });
+const load = async (id: string, db: Tx = prisma) => {
+  const t = await db.tournament.findUnique({ where: { id }, include });
   if (!t || t.hiddenByAdmin) throw AppError.notFound("TOURNAMENT_NOT_FOUND", "Tournament not found");
   return t;
 };
-async function loadOwned(userId: string, id: string) {
-  const t = await load(id);
+async function loadOwned(userId: string, id: string, db: Tx = prisma) {
+  const t = await load(id, db);
   if (t.createdById !== userId) throw AppError.forbidden("TOURNAMENT_NOT_OWNER", "Only the organiser can do that");
   return t;
 }
@@ -86,6 +87,14 @@ export async function create(userId: string, input: z.infer<typeof createTournam
     data: { createdById: userId, name: input.name, sportId: input.sportId, districtId: input.districtId, upazilaId: input.upazilaId, venueText: input.venueText ?? null, startsAt: at, maxTeams: input.maxTeams },
     include,
   });
+  runInBackground("announce-tournament", async () => {
+    const userIds = await savedTournamentRecipients(t);
+    notify({
+      userIds, senderId: t.createdById, type: "SAVED_TOURNAMENT_MATCH",
+      data: { tournamentId: t.id }, expiresAt: t.startsAt,
+      params: { heading: t.name, sport: { bn: t.sport.nameBn, en: t.sport.nameEn }, venue: t.venueText ?? undefined, when: t.startsAt },
+    });
+  });
   return present(t, userId);
 }
 
@@ -96,11 +105,15 @@ export async function list(viewerId: string | null, q: z.infer<typeof tournament
       createdBy: { status: "ACTIVE" },
       hiddenByAdmin: false,
       ...(q.sportId && { sportId: q.sportId }),
+      ...(q.q && { name: { contains: q.q.replace(/[\\%_]/g, "\\$&"), mode: "insensitive" } }),
+      ...(q.upcoming && {
+        OR: [{ startsAt: { gte: new Date() } }, ...(viewerId ? [{ createdById: viewerId }] : [])],
+      }),
       ...(q.upazilaId && { upazilaId: q.upazilaId }),
       ...(q.districtId && { districtId: q.districtId }),
     },
     include,
-    orderBy: [{ startsAt: "desc" }, { id: "asc" }],
+    orderBy: [{ startsAt: q.upcoming ? "asc" : "desc" }, { id: "asc" }],
     ...cursorArgs(q.cursor, q.limit),
   });
   const { items, nextCursor } = toPage(rows, q.limit);
@@ -130,12 +143,17 @@ export async function registerTeam(userId: string, id: string, teamId: string) {
 }
 
 export async function removeTeam(userId: string, id: string, teamId: string) {
-  const t = await load(id);
-  const entry = t.teams.find((e) => e.teamId === teamId);
-  if (!entry) throw AppError.notFound("TOURNAMENT_ENTRY_NOT_FOUND", "That team is not entered");
-  if (entry.team.captainId !== userId && t.createdById !== userId) throw AppError.forbidden("TOURNAMENT_NOT_ALLOWED", "Only the team's captain or the organiser can do that");
-  if (t.status !== "REGISTRATION") throw AppError.conflict("TOURNAMENT_NOT_OPEN", "The tournament has started");
-  await prisma.tournamentTeam.delete({ where: { tournamentId_teamId: { tournamentId: id, teamId } } });
+  const closed = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Tournament" WHERE id = ${id} FOR UPDATE`;
+    const t = await load(id, tx);
+    const entry = t.teams.find((e) => e.teamId === teamId);
+    if (!entry) throw AppError.notFound("TOURNAMENT_ENTRY_NOT_FOUND", "That team is not entered");
+    if (entry.team.captainId !== userId && t.createdById !== userId) throw AppError.forbidden("TOURNAMENT_NOT_ALLOWED", "Only the team's captain or the organiser can do that");
+    if (t.status !== "REGISTRATION") throw AppError.conflict("TOURNAMENT_NOT_OPEN", "The tournament has started");
+    await tx.tournamentTeam.delete({ where: { tournamentId_teamId: { tournamentId: id, teamId } } });
+    return closeOpenings(tx, id, teamId);
+  });
+  notifyClosedOpenings(closed);
   return get(userId, id);
 }
 
@@ -152,12 +170,13 @@ async function advance(tx: Tx, tournamentId: string, round: number, slot: number
 }
 
 export async function start(userId: string, id: string) {
-  const t = await loadOwned(userId, id);
-  if (t.status !== "REGISTRATION") throw AppError.conflict("TOURNAMENT_NOT_OPEN", "This tournament has already started or was cancelled");
-  if (t.teams.length < MIN_TEAMS) throw AppError.conflict("TOURNAMENT_TOO_FEW", `At least ${MIN_TEAMS} teams are needed to start`);
-  const slots = drawBracket(t.teams.map((e) => e.teamId));
-  const rounds = roundCount(bracketSize(t.teams.length));
-  await prisma.$transaction(async (tx) => {
+  const t = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Tournament" WHERE id = ${id} FOR UPDATE`;
+    const t = await loadOwned(userId, id, tx);
+    if (t.status !== "REGISTRATION") throw AppError.conflict("TOURNAMENT_NOT_OPEN", "This tournament has already started or was cancelled");
+    if (t.teams.length < MIN_TEAMS) throw AppError.conflict("TOURNAMENT_TOO_FEW", `At least ${MIN_TEAMS} teams are needed to start`);
+    const slots = drawBracket(t.teams.map((e) => e.teamId));
+    const rounds = roundCount(bracketSize(t.teams.length));
     await tx.tournament.update({ where: { id }, data: { status: "RUNNING" } });
     await tx.tournamentMatch.createMany({ data: slots.map((s) => ({ tournamentId: id, round: s.round, slot: s.slot, homeTeamId: s.home, awayTeamId: s.away })) });
     // a team with no opponent moves straight on
@@ -166,6 +185,7 @@ export async function start(userId: string, id: string) {
       await tx.tournamentMatch.update({ where: { tournamentId_round_slot: { tournamentId: id, round: 1, slot: s.slot } }, data: { winnerTeamId: winner } });
       await advance(tx, id, 1, s.slot, winner, rounds);
     }
+    return t;
   });
   notify({
     userIds: t.teams.map((e) => e.team.captainId),
@@ -204,8 +224,49 @@ export async function enterScore(userId: string, id: string, matchId: string, in
 }
 
 export async function cancel(userId: string, id: string) {
-  const t = await loadOwned(userId, id);
-  if (t.status === "FINISHED") throw AppError.conflict("TOURNAMENT_NOT_OPEN", "This tournament is finished");
-  if (t.status !== "CANCELLED") await prisma.tournament.update({ where: { id }, data: { status: "CANCELLED" } });
+  const closed = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Tournament" WHERE id = ${id} FOR UPDATE`;
+    const t = await loadOwned(userId, id, tx);
+    if (t.status === "FINISHED") throw AppError.conflict("TOURNAMENT_NOT_OPEN", "This tournament is finished");
+    if (t.status === "CANCELLED") return [];
+    await tx.tournament.update({ where: { id }, data: { status: "CANCELLED" } });
+    return closeOpenings(tx, id);
+  });
+  notifyClosedOpenings(closed);
   return get(userId, id);
+}
+
+async function closeOpenings(tx: Tx, tournamentId: string, teamId?: string) {
+  const team = teamId ? Prisma.sql`AND "teamId" = ${teamId}` : Prisma.empty;
+  const locked = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "PlayerRequest" WHERE "tournamentId" = ${tournamentId}
+      AND "status" IN ('OPEN', 'FILLED') AND "matchAt" > now() AT TIME ZONE 'UTC' ${team}
+    ORDER BY id FOR UPDATE`;
+  if (!locked.length) return [];
+  const ids = locked.map((request) => request.id);
+  const openings = await tx.playerRequest.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true, matchAt: true, venueText: true, sport: { select: { nameBn: true, nameEn: true } },
+      applications: { where: { status: { in: ["PENDING", "ACCEPTED", "WAITLISTED"] } }, select: { playerId: true } },
+      invites: { where: { rosterInvite: true, status: "PENDING" }, select: { profile: { select: { userId: true } } } },
+    },
+  });
+  const now = new Date();
+  await tx.playerRequest.updateMany({ where: { id: { in: ids } }, data: { status: "CANCELLED" } });
+  await tx.application.updateMany({ where: { requestId: { in: ids }, status: { in: ["PENDING", "WAITLISTED"] } }, data: { status: "REJECTED", respondedAt: now } });
+  await tx.invite.updateMany({ where: { requestId: { in: ids }, rosterInvite: true, status: "PENDING" }, data: { status: "WITHDRAWN", respondedAt: now } });
+  return openings;
+}
+
+function notifyClosedOpenings(openings: Awaited<ReturnType<typeof closeOpenings>>) {
+  for (const opening of openings) {
+    const userIds = [...new Set([
+      ...opening.applications.map((a) => a.playerId),
+      ...opening.invites.map((i) => i.profile.userId),
+    ])];
+    notify({ userIds, type: "REQUEST_CANCELLED", data: { requestId: opening.id }, params: {
+      sport: { bn: opening.sport.nameBn, en: opening.sport.nameEn }, venue: opening.venueText, when: opening.matchAt,
+    } });
+  }
 }

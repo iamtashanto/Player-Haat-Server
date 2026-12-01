@@ -8,6 +8,7 @@ export const requestInclude = {
   district: { select: { id: true, nameBn: true, nameEn: true, lat: true, lng: true } },
   upazila: { select: { id: true, nameBn: true, nameEn: true, lat: true, lng: true } },
   union: locationInclude.union,
+  tournament: { select: { id: true, name: true, status: true, hiddenByAdmin: true, createdBy: { select: { status: true } } } },
   team: { select: { id: true, name: true, logoUrl: true } },
   opponentTeam: { select: { id: true, name: true, logoUrl: true } },
   series: { select: { id: true, title: true } },
@@ -16,6 +17,17 @@ export const requestInclude = {
 } satisfies Prisma.PlayerRequestInclude;
 
 export type RequestRow = Prisma.PlayerRequestGetPayload<{ include: typeof requestInclude }>;
+
+export const recruitingTournament = {
+  status: { in: ["REGISTRATION", "RUNNING"] },
+  hiddenByAdmin: false,
+  createdBy: { status: "ACTIVE" },
+} satisfies Prisma.TournamentWhereInput;
+
+export function tournamentAllowsRecruiting(tournament: Pick<NonNullable<RequestRow["tournament"]>, "status" | "hiddenByAdmin" | "createdBy"> | null): boolean {
+  return tournament == null || (!tournament.hiddenByAdmin && tournament.createdBy.status === "ACTIVE" &&
+    (tournament.status === "REGISTRATION" || tournament.status === "RUNNING"));
+}
 
 /** Upazila centre when known, else the district's. */
 function centre(r: { upazila: { lat: number | null; lng: number | null }; district: { lat: number | null; lng: number | null } }) {
@@ -32,7 +44,7 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 export interface ViewerContext {
   viewerId: string;
   /** requestId → the viewer's own application, when they have one. */
-  myApplications?: Map<string, { id: string; feePaid?: boolean; status: "PENDING" | "ACCEPTED" | "REJECTED" | "WITHDRAWN" | "WAITLISTED"; waitlistPosition?: number }>;
+  myApplications?: Map<string, { id: string; feePaid?: boolean; attendanceConfirmedAt?: Date | null; status: "PENDING" | "ACCEPTED" | "REJECTED" | "WITHDRAWN" | "WAITLISTED"; waitlistPosition?: number }>;
   /** requestId → people waiting for a spot. */
   waitlistCounts?: Map<string, number>;
   /** requestId → accepted players already ticked as paid (owner views). */
@@ -49,6 +61,7 @@ export function toRequest(r: RequestRow, ctx: ViewerContext) {
   return {
     id: r.id,
     status: r.status,
+    recruitmentClosed: !tournamentAllowsRecruiting(r.tournament),
     sport: r.sport,
     matchAt: r.matchAt.toISOString(),
     venueText: r.venueText,
@@ -67,6 +80,7 @@ export function toRequest(r: RequestRow, ctx: ViewerContext) {
     boostedUntil: r.boostedUntil && r.boostedUntil.getTime() > Date.now() ? r.boostedUntil.toISOString() : null,
     interested: ctx.interest?.get(r.id) ?? { count: 0, preview: [] },
     team: r.team,
+    tournament: r.tournament && !r.tournament.hiddenByAdmin && r.tournament.createdBy.status === "ACTIVE" ? { id: r.tournament.id, name: r.tournament.name } : null,
     opponentTeam: r.opponentTeam,
     captain: {
       name: r.createdBy.name,
@@ -104,7 +118,7 @@ export function toRequest(r: RequestRow, ctx: ViewerContext) {
       ? null
       : (() => {
           const m = ctx.myApplications?.get(r.id);
-          return m ? { id: m.id, status: m.status, ...(m.waitlistPosition !== undefined && { waitlistPosition: m.waitlistPosition }) } : null;
+          return m ? { id: m.id, status: m.status, ...(m.attendanceConfirmedAt && { attendanceConfirmedAt: m.attendanceConfirmedAt.toISOString() }), ...(m.waitlistPosition !== undefined && { waitlistPosition: m.waitlistPosition }) } : null;
         })(),
     ...(isOwner && ctx.pendingCounts && { pendingApplicants: ctx.pendingCounts.get(r.id) ?? 0 }),
     createdAt: r.createdAt.toISOString(),

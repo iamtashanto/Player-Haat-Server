@@ -20,6 +20,7 @@ export async function haveAcceptedRelation(a: string, b: string): Promise<boolea
     prisma.invite.findFirst({
       where: {
         status: "ACCEPTED",
+        rosterInvite: false,
         OR: [
           { recruiterId: a, profile: { userId: b } },
           { recruiterId: b, profile: { userId: a } },
