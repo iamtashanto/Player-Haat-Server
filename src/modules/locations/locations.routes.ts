@@ -33,6 +33,16 @@ locationsRoutes.get("/places", validate({ query: s.placesQuery }), async (req, r
   ok(res, await svc.listPlaces(query.upazilaId, query.districtId));
 });
 
+locationsRoutes.use("/nearest", (_req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  next();
+});
+
+locationsRoutes.post("/nearest", searchLimiter, validate({ body: s.nearestQuery }), async (req, res) => {
+  const { body } = valid<z.infer<typeof s.nearestQuery>>(req);
+  ok(res, await svc.containingArea(body.lat, body.lng));
+});
+
 locationsRoutes.get("/nearest", searchLimiter, validate({ query: s.nearestQuery }), async (req, res) => {
   const { query } = valid<unknown, unknown, z.infer<typeof s.nearestQuery>>(req);
   ok(res, await svc.containingArea(query.lat, query.lng));

@@ -225,6 +225,10 @@ adminRoutes.get("/reports", validate({ query: s.reportsQuery }), async (req, res
 
 adminRoutes.get("/reports/:id", validate({ params: s.reportParams }), async (req, res) => ok(res, await svc.getReport(idOf(req))));
 
+adminRoutes.post("/reports/:id/competition-visibility", validate({ params: s.reportParams, body: s.competitionVisibilityBody }), async (req, res) => {
+  ok(res, await svc.setReportedCompetitionVisibility(adminId(req), idOf(req), valid<B<typeof s.competitionVisibilityBody>>(req).body));
+});
+
 adminRoutes.post("/reports/:id/resolve", validate({ params: s.reportParams, body: s.resolveBody }), async (req, res) => {
   ok(res, await svc.resolveReport(adminId(req), idOf(req), valid<B<typeof s.resolveBody>>(req).body));
 });

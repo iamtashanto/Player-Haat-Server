@@ -63,7 +63,7 @@ async function present(t: Row, viewerId: string | null) {
 
 const load = async (id: string) => {
   const t = await prisma.tournament.findUnique({ where: { id }, include });
-  if (!t) throw AppError.notFound("TOURNAMENT_NOT_FOUND", "Tournament not found");
+  if (!t || t.hiddenByAdmin) throw AppError.notFound("TOURNAMENT_NOT_FOUND", "Tournament not found");
   return t;
 };
 async function loadOwned(userId: string, id: string) {
@@ -94,6 +94,7 @@ export async function list(viewerId: string | null, q: z.infer<typeof tournament
     where: {
       status: q.status ?? { in: ["REGISTRATION", "RUNNING", "FINISHED"] },
       createdBy: { status: "ACTIVE" },
+      hiddenByAdmin: false,
       ...(q.sportId && { sportId: q.sportId }),
       ...(q.upazilaId && { upazilaId: q.upazilaId }),
       ...(q.districtId && { districtId: q.districtId }),
@@ -116,7 +117,7 @@ export async function registerTeam(userId: string, id: string, teamId: string) {
   await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "Tournament" WHERE id = ${id} FOR UPDATE`;
     const t = await tx.tournament.findUnique({ where: { id }, include: { teams: { select: { teamId: true } } } });
-    if (!t) throw AppError.notFound("TOURNAMENT_NOT_FOUND", "Tournament not found");
+    if (!t || t.hiddenByAdmin) throw AppError.notFound("TOURNAMENT_NOT_FOUND", "Tournament not found");
     if (t.status !== "REGISTRATION") throw AppError.conflict("TOURNAMENT_NOT_OPEN", "Registration is closed");
     const team = await tx.team.findUnique({ where: { id: teamId }, select: { captainId: true, sportId: true } });
     if (!team || team.captainId !== userId) throw AppError.invalid("teamId", "You can only enter a team you captain");
@@ -178,8 +179,8 @@ export async function start(userId: string, id: string) {
 export async function enterScore(userId: string, id: string, matchId: string, input: z.infer<typeof scoreBody>) {
   await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "Tournament" WHERE id = ${id} FOR UPDATE`;
-    const t = await tx.tournament.findUnique({ where: { id }, select: { createdById: true, status: true, matches: { select: { id: true, round: true, slot: true, homeTeamId: true, awayTeamId: true, homeScore: true, winnerTeamId: true } } } });
-    if (!t) throw AppError.notFound("TOURNAMENT_NOT_FOUND", "Tournament not found");
+    const t = await tx.tournament.findUnique({ where: { id }, select: { createdById: true, status: true, hiddenByAdmin: true, matches: { select: { id: true, round: true, slot: true, homeTeamId: true, awayTeamId: true, homeScore: true, winnerTeamId: true } } } });
+    if (!t || t.hiddenByAdmin) throw AppError.notFound("TOURNAMENT_NOT_FOUND", "Tournament not found");
     if (t.createdById !== userId) throw AppError.forbidden("TOURNAMENT_NOT_OWNER", "Only the organiser can do that");
     if (t.status !== "RUNNING" && t.status !== "FINISHED") throw AppError.conflict("TOURNAMENT_NOT_RUNNING", "The tournament has not started");
     const m = t.matches.find((x) => x.id === matchId);

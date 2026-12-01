@@ -1,7 +1,7 @@
 /**
  * PM2 process file. (.cjs, not .js: package.json is "type": "module", and PM2 loads this with require().)
  *
- *   npm ci && npm run build && npx prisma migrate deploy
+ *   pnpm install --frozen-lockfile && pnpm prisma:generate && pnpm build && pnpm prisma:deploy
  *   pm2 start ecosystem.config.cjs --env production
  *   pm2 save && pm2 startup           # survive reboots
  *   pm2 reload playerhaat-api         # zero-downtime deploy (waits for each worker's "ready")

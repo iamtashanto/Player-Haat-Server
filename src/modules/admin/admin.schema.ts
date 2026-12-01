@@ -1,3 +1,4 @@
+import { ReportTargetType } from "@prisma/client";
 import { pageQuery } from "../../lib/pagination.js";
 import { registerRoute } from "../../lib/openapi.js";
 import { z } from "../../lib/zod.js";
@@ -19,6 +20,7 @@ const reason = z.string().trim().min(3).max(300);
 export const reasonBody = z.strictObject({ reason });
 export const optionalReasonBody = z.strictObject({ reason: reason.optional() }).default({});
 export const verifyBody = z.strictObject({ verified: z.boolean() });
+export const competitionVisibilityBody = z.strictObject({ hidden: z.boolean(), reason: z.string().trim().min(3).max(500) });
 export const resolveBody = z.strictObject({
   outcome: z.enum(["RESOLVED", "DISMISSED"]).openapi({ description: "RESOLVED = we acted on it; DISMISSED = no action needed." }),
   resolution: z.string().trim().min(3).max(500),
@@ -59,7 +61,7 @@ export const recruitersQuery = pageQuery.extend({
 
 export const reportsQuery = pageQuery.extend({
   status: z.enum(["OPEN", "RESOLVED", "DISMISSED", "ALL"]).default("OPEN"),
-  targetType: z.enum(["USER", "PLAYER_PROFILE", "REQUEST", "TEAM", "RATING"]).optional(),
+  targetType: z.enum(ReportTargetType).optional(),
 });
 
 export const actionsQuery = pageQuery.extend({

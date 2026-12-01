@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { V1, api, hoursFromNow, prisma, resetDb, seedWorld, settle, signedIn, notificationsOf, type World } from "./helpers.js";
+import { V1, adminUser, api, hoursFromNow, prisma, resetDb, seedWorld, settle, signedIn, notificationsOf, type World } from "./helpers.js";
 
 type Auth = Record<string, string>;
 let w: World;
@@ -16,6 +16,24 @@ const mkTeam = (captainId: string, name: string, sportId = w.football.id) =>
 const challenge = (a: Auth, teamId: string, over: object = {}) => call("post", "/challenges", a, { teamId, proposedAt: hoursFromNow(72).toISOString(), venueText: "Kuakata Ground", ...over });
 
 describe("challenges", () => {
+  it("hides reported challenges from lists and acceptance until restored", async () => {
+    const captain = await signedIn("captain@example.com");
+    const reporter = await signedIn("reporter@example.com");
+    const admin = await adminUser();
+    const team = await mkTeam(captain.user.id, "Alpha");
+    const opponent = await mkTeam(reporter.user.id, "Bravo");
+    const id = (await challenge(captain.auth, team.id)).body.data.id as string;
+    const report = await call("post", "/reports", reporter.auth, { targetType: "TEAM_CHALLENGE", targetId: id, reason: "SPAM" });
+    expect(report.status).toBe(201);
+    const path = `/admin/reports/${report.body.data.id}/competition-visibility`;
+    expect((await call("post", path, admin.auth, { hidden: true, reason: "Duplicate listing" })).status).toBe(200);
+    expect((await call("get", "/challenges", reporter.auth)).body.data).toHaveLength(0);
+    expect((await call("get", "/challenges/mine", captain.auth)).body.data).toHaveLength(0);
+    expect((await call("post", `/challenges/${id}/accept`, reporter.auth, { teamId: opponent.id })).status).toBe(404);
+    expect((await call("post", path, admin.auth, { hidden: false, reason: "Reviewed" })).status).toBe(200);
+    expect((await call("get", "/challenges", reporter.auth)).body.data).toHaveLength(1);
+  });
+
   it("a captain posts a challenge that others see; accepting creates the match with both teams linked", async () => {
     const a = await signedIn("a@example.com");
     const b = await signedIn("b@example.com");

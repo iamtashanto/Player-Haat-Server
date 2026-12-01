@@ -97,9 +97,10 @@ async function deliver(input: NotifyInput) {
   const users = await loadRecipients(input.userIds);
   if (users.length === 0) return;
   if (input.inbox !== false) {
+    const createdAt = clock.now();
     const payload = { ...input.data, ...paramsToData(input.params) };
     await prisma.notification.createMany({
-      data: users.map((u) => ({ userId: u.id, type: input.type, data: payload as Prisma.InputJsonObject })),
+      data: users.map((u) => ({ userId: u.id, type: input.type, data: payload as Prisma.InputJsonObject, createdAt })),
     });
   }
   await dispatch(users, input);

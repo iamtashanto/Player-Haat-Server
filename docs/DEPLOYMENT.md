@@ -22,7 +22,7 @@ Node 22 LTS, PostgreSQL, Nginx, certbot:
 ```bash
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
 sudo apt -y install nodejs postgresql nginx certbot python3-certbot-nginx
-sudo npm i -g pm2
+sudo npm i -g pm2 pnpm@12.3.4
 ```
 
 ## 2. PostgreSQL
@@ -49,10 +49,11 @@ throughput (see `docs/PERFORMANCE.md`). The example `.env` uses 5 per worker (2 
 sudo -iu playerhaat
 git clone <your repo> /srv/playerhaat && cd /srv/playerhaat/server   # or rsync a build
 cp .env.example .env && chmod 600 .env && nano .env
-npm ci                       # prisma + tsx are runtime deps, so this also gives you migrate/seed/admin tools
-npm run build
-npx prisma migrate deploy
-npm run db:seed              # locations (full national dataset), sports, default config — idempotent
+pnpm install --frozen-lockfile
+pnpm prisma:generate
+pnpm build
+pnpm prisma:deploy
+pnpm db:seed              # locations (full national dataset), sports, default config — idempotent
 ```
 
 `.env` for production — the server **refuses to start** if any of these is wrong (that's deliberate):
@@ -91,7 +92,7 @@ curl -s localhost:4000/health/ready
 ```
 
 * **Workers:** `WEB_CONCURRENCY=2` by default. Set it to your vCPU count in the shell that runs `pm2 start`.
-* **Deploys with no downtime:** `git pull && npm ci && npm run build && npx prisma migrate deploy && pm2 reload playerhaat-api`.
+* **Deploys with no downtime:** `git pull && pnpm install --frozen-lockfile && pnpm prisma:generate && pnpm build && pnpm prisma:deploy && pm2 reload playerhaat-api`.
   `reload` restarts workers one at a time and waits for each to report ready. Write migrations so the *old*
   code keeps working against the new schema (add columns/tables first, remove them in a later deploy).
 * **Background jobs** (rating reminders, expiring stale requests, purging expired data, sweeping orphan uploads)

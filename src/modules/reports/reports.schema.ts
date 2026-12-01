@@ -3,7 +3,7 @@ import { z } from "../../lib/zod.js";
 
 export const REPORT_REASONS = ["FAKE_PROFILE", "HARASSMENT", "SPAM", "SCAM_OR_PAYMENT", "INAPPROPRIATE_CONTENT", "FALSE_NO_SHOW", "OTHER"] as const;
 /** What a client can report. People are reported through their profile or request — user ids are never exposed. */
-export const REPORTABLE = ["PLAYER_PROFILE", "REQUEST", "TEAM", "RATING", "CONVERSATION"] as const;
+export const REPORTABLE = ["PLAYER_PROFILE", "REQUEST", "TEAM", "RATING", "CONVERSATION", "TOURNAMENT", "TEAM_CHALLENGE"] as const;
 
 export const createReportBody = z
   .strictObject({

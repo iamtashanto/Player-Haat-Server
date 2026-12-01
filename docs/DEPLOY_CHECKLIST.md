@@ -30,7 +30,7 @@ Android: `app/env/prod.json` from `env/prod.example.json` with real URLs, `GOOGL
 
 ## 2. Build
 ```bash
-cd server && npm ci && npx prisma generate && npm run build
+cd server && pnpm install --frozen-lockfile && pnpm prisma:generate && pnpm build
 cd ../web   && pnpm install --frozen-lockfile && pnpm build
 cd ../admin && pnpm install --frozen-lockfile && pnpm build
 cd ../app   && flutter build appbundle --release --flavor prod --dart-define-from-file=env/prod.json
@@ -38,7 +38,7 @@ cd ../app   && flutter build appbundle --release --flavor prod --dart-define-fro
 
 ## 3. Migrations (one command, in this order)
 ```bash
-npx prisma migrate deploy
+pnpm prisma:deploy
 ```
 `init` → `profile_admin_hide` → `notification_types` → `admin_audit_log` → `search_indexes` → `roles_recruiters_sport_profiles` → `contact_invites_verification_credits_chat_teams` → `manual_payments_admin_2fa` → `player_availability` → `open_join_attendance_game_chat` → `media_cover_gallery_youtube` (converts video links; non-YouTube links are deleted, the count is in the log) → `admin_media_remove` → `notifications_v2` → `web_push_vapid` → `private_evidence_media_assets` → `recruiter_logo_profile_views` → `ratings_reveal_disputes` (existing ratings are marked revealed) → `rating_admin_actions` → `bayes_default`.
 

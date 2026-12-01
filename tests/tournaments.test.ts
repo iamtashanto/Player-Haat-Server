@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { V1, api, hoursFromNow, notificationsOf, prisma, resetDb, seedWorld, settle, signedIn, type World } from "./helpers.js";
+import { V1, adminUser, api, hoursFromNow, notificationsOf, prisma, resetDb, seedWorld, settle, signedIn, type World } from "./helpers.js";
 import { bracketSize, drawBracket, roundCount, seedOrder } from "../src/modules/tournaments/bracket.js";
 
 type Auth = Record<string, string>;
@@ -63,6 +63,28 @@ const playAll = async (org: Auth, id: string) => {
 };
 
 describe("tournaments", () => {
+  it("lets an admin hide and restore a reported tournament with an audit entry", async () => {
+    const { org, id } = await setup(0);
+    const player = await signedIn("reporter@example.com");
+    const admin = await adminUser();
+    const body = { targetType: "TOURNAMENT", targetId: id, reason: "SPAM" };
+    expect((await call("post", "/reports", org.auth, body)).status).toBe(422);
+    const report = await call("post", "/reports", player.auth, body);
+    expect(report.status).toBe(201);
+    const reportId = report.body.data.id as string;
+    const path = `/admin/reports/${reportId}/competition-visibility`;
+    expect((await call("post", path, player.auth, { hidden: true, reason: "Duplicate" })).status).toBe(403);
+    const hidden = await call("post", path, admin.auth, { hidden: true, reason: "Duplicate listing" });
+    expect(hidden.body.data.target.hiddenByAdmin).toBe(true);
+    expect(hidden.body.data.history[0]).toMatchObject({ action: "COMPETITION_HIDE", reason: "Duplicate listing" });
+    expect((await call("get", "/admin/reports?targetType=TOURNAMENT", admin.auth)).body.data).toHaveLength(1);
+    expect((await call("get", "/public/tournaments", null)).body.data).toHaveLength(0);
+    expect((await call("get", `/public/tournaments/${id}`, null)).status).toBe(404);
+    const restored = await call("post", path, admin.auth, { hidden: false, reason: "Reviewed" });
+    expect(restored.body.data.target.hiddenByAdmin).toBe(false);
+    expect((await call("get", `/tournaments/${id}`, player.auth)).status).toBe(200);
+  });
+
   it("registration rules: captains of the same sport, no duplicates, capacity, only before the start", async () => {
     const { org, id, captains } = await setup(2, 4);
     expect((await call("post", `/tournaments/${id}/teams`, captains[0]!.auth, { teamId: captains[0]!.teamId })).body.error.code).toBe("TOURNAMENT_ALREADY_IN");

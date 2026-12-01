@@ -76,6 +76,25 @@ registerRoute({
   }),
   errors: [404],
 });
+const nearestResponse = z.object({
+  division: Ref,
+  district: Ref,
+  upazila: Ref.nullable(),
+  precision: z.enum(["upazila", "district"]),
+  nearBorder: z.boolean(),
+});
+
+registerRoute({
+  method: "post",
+  path: "/locations/nearest",
+  tag: T,
+  summary: "The area that contains a coordinate",
+  description: "Returns the containing district and upazila from local boundary data. Sends coordinates in the body and returns a non-cacheable response.",
+  body: nearestQuery,
+  response: nearestResponse,
+  errors: [404, 422],
+});
+
 registerRoute({
   method: "get",
   path: "/locations/nearest",
@@ -84,12 +103,6 @@ registerRoute({
   description:
     "Point-in-polygon on our own boundary data (no third party). Returns the CONTAINING division › district › upazila; `upazila` is null where no polygon exists, and unions are always a manual pick. `nearBorder` = just outside every polygon but within 2 km (simplified edges, shorelines). 404 outside Bangladesh. The coordinate is not stored or logged.",
   query: nearestQuery,
-  response: z.object({
-    division: Ref,
-    district: Ref,
-    upazila: Ref.nullable(),
-    precision: z.enum(["upazila", "district"]),
-    nearBorder: z.boolean(),
-  }),
+  response: nearestResponse,
   errors: [404, 422],
 });

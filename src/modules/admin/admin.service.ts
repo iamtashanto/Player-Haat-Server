@@ -961,6 +961,14 @@ async function describeTarget(type: string, id: string) {
       const r = await prisma.rating.findUnique({ where: { id } });
       return r && { kind: type, ratingId: r.id, requestId: r.requestId, raterId: r.raterId, rateeId: r.rateeId, direction: r.direction, overall: r.overall, noShow: r.noShow, comment: r.comment };
     }
+    case "TOURNAMENT": {
+      const tournament = await prisma.tournament.findUnique({ where: { id }, select: { name: true, venueText: true, status: true, createdById: true, hiddenByAdmin: true } });
+      return tournament && { kind: type, ...tournament, userId: tournament.createdById };
+    }
+    case "TEAM_CHALLENGE": {
+      const challenge = await prisma.teamChallenge.findUnique({ where: { id }, select: { venueText: true, notes: true, status: true, createdById: true, requestId: true, hiddenByAdmin: true, team: { select: { name: true } } } });
+      return challenge && { kind: type, ...challenge, team: challenge.team.name, userId: challenge.createdById };
+    }
     case "USER": {
       const u = await prisma.user.findUnique({ where: { id }, select: { id: true, name: true, status: true } });
       return u && { kind: type, userId: u.id, name: u.name, status: u.status };
@@ -979,6 +987,26 @@ export async function getReport(id: string) {
     prisma.report.count({ where: { targetType: r.targetType, targetId: r.targetId, status: "OPEN" } }),
   ]);
   return { ...toReport(r, others), reporter: r.reporter, target, targetMissing: target === null, history: history.map(toAction) };
+}
+
+export async function setReportedCompetitionVisibility(adminId: string, reportId: string, input: { hidden: boolean; reason: string }) {
+  await prisma.$transaction(async (tx) => {
+    const report = await tx.report.findUnique({ where: { id: reportId }, select: { targetType: true, targetId: true } });
+    if (!report) throw AppError.notFound("REPORT_NOT_FOUND", "Report not found");
+    const { targetType, targetId } = report;
+    const where = { id: targetId, hiddenByAdmin: !input.hidden };
+    const data = { hiddenByAdmin: input.hidden };
+    let count: number;
+    if (targetType === "TOURNAMENT") {
+      ({ count } = await tx.tournament.updateMany({ where, data }));
+    } else if (targetType === "TEAM_CHALLENGE") {
+      ({ count } = await tx.teamChallenge.updateMany({ where, data }));
+    } else {
+      throw AppError.invalid("targetType", "This report does not target a competition");
+    }
+    if (count) await audit(tx, adminId, input.hidden ? "COMPETITION_HIDE" : "COMPETITION_RESTORE", targetType, targetId, input.reason);
+  });
+  return getReport(reportId);
 }
 
 export async function resolveReport(adminId: string, id: string, input: { outcome: "RESOLVED" | "DISMISSED"; resolution: string }) {

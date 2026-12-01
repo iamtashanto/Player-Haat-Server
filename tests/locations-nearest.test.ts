@@ -64,6 +64,15 @@ describe("GET /locations/nearest", () => {
     await seedWorld();
   });
 
+  it("accepts coordinates in a POST body and prevents caching for both transports", async () => {
+    const legacy = await get(21.99, 90.22);
+    const posted = await api().post(`${V1}/locations/nearest`).send({ lat: 21.99, lng: 90.22 });
+    expect(posted.status).toBe(200);
+    expect(posted.body).toEqual(legacy.body);
+    expect(legacy.headers["cache-control"]).toBe("no-store");
+    expect(posted.headers["cache-control"]).toBe("no-store");
+  });
+
   it("returns the containing division › district › upazila with ids, without signing in", async () => {
     const r = await get(21.99, 90.22);
     expect(r.status).toBe(200);

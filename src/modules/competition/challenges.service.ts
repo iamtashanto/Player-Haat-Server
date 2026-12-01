@@ -16,7 +16,7 @@ const include = {
 type Row = Awaited<ReturnType<typeof load>>;
 const load = async (id: string) => {
   const c = await prisma.teamChallenge.findUnique({ where: { id }, include });
-  if (!c) throw AppError.notFound("CHALLENGE_NOT_FOUND", "Challenge not found");
+  if (!c || c.hiddenByAdmin) throw AppError.notFound("CHALLENGE_NOT_FOUND", "Challenge not found");
   return c;
 };
 
@@ -54,7 +54,7 @@ export async function create(userId: string, input: z.infer<typeof challengeBody
 /** Open challenges that are still in the future, soonest first. Mine are included (flagged) so a captain sees them in the list too. */
 export async function list(userId: string, q: z.infer<typeof challengesQuery>) {
   const rows = await prisma.teamChallenge.findMany({
-    where: { status: "OPEN", proposedAt: { gt: new Date() }, team: { captain: { status: "ACTIVE" } }, ...(q.sportId && { sportId: q.sportId }), ...(q.upazilaId && { upazilaId: q.upazilaId }), ...(q.districtId && { districtId: q.districtId }) },
+    where: { hiddenByAdmin: false, status: "OPEN", proposedAt: { gt: new Date() }, team: { captain: { status: "ACTIVE" } }, ...(q.sportId && { sportId: q.sportId }), ...(q.upazilaId && { upazilaId: q.upazilaId }), ...(q.districtId && { districtId: q.districtId }) },
     include,
     orderBy: [{ proposedAt: "asc" }, { id: "asc" }],
     take: 50,
@@ -63,7 +63,7 @@ export async function list(userId: string, q: z.infer<typeof challengesQuery>) {
 }
 
 export async function mine(userId: string) {
-  const rows = await prisma.teamChallenge.findMany({ where: { OR: [{ team: { captainId: userId } }, { acceptedBy: { captainId: userId } }] }, include, orderBy: { createdAt: "desc" }, take: 50 });
+  const rows = await prisma.teamChallenge.findMany({ where: { hiddenByAdmin: false, OR: [{ team: { captainId: userId } }, { acceptedBy: { captainId: userId } }] }, include, orderBy: { createdAt: "desc" }, take: 50 });
   return rows.map((c) => present(c, userId));
 }
 
@@ -73,7 +73,7 @@ export async function accept(userId: string, id: string, input: z.infer<typeof a
     // lock the challenge so two captains can't both accept it
     await tx.$queryRaw`SELECT id FROM "TeamChallenge" WHERE id = ${id} FOR UPDATE`;
     const c = await tx.teamChallenge.findUnique({ where: { id }, include });
-    if (!c) throw AppError.notFound("CHALLENGE_NOT_FOUND", "Challenge not found");
+    if (!c || c.hiddenByAdmin) throw AppError.notFound("CHALLENGE_NOT_FOUND", "Challenge not found");
     if (c.status !== "OPEN") throw AppError.conflict("CHALLENGE_NOT_OPEN", `This challenge is ${c.status.toLowerCase()}`);
     if (c.proposedAt.getTime() <= Date.now()) throw AppError.conflict("CHALLENGE_EXPIRED", "The proposed time has passed");
     if (c.team.captainId === userId) throw AppError.forbidden("CHALLENGE_OWN", "You can't accept your own challenge");

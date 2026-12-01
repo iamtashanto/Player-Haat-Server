@@ -230,6 +230,8 @@ enum ReportTargetType {
   TEAM
   RATING
   CONVERSATION
+  TOURNAMENT
+  TEAM_CHALLENGE
 }
 
 enum AdminActionType {
@@ -254,6 +256,8 @@ enum AdminActionType {
   REQUEST_HIDE
   REQUEST_UNHIDE
   REPORT_RESOLVE
+  COMPETITION_HIDE
+  COMPETITION_RESTORE
   REPORT_DISMISS
   CONFIG_SET
   MEDIA_REMOVE
@@ -929,6 +933,7 @@ model TeamChallenge {
   proposedAt       DateTime
   notes            String?
   status           ChallengeStatus @default(OPEN)
+  hiddenByAdmin    Boolean         @default(false)
   acceptedByTeamId String?
   requestId        String? // the match created on acceptance
   createdAt        DateTime        @default(now())
@@ -961,6 +966,7 @@ model Tournament {
   startsAt       DateTime
   maxTeams       Int
   status         TournamentStatus @default(REGISTRATION)
+  hiddenByAdmin  Boolean          @default(false)
   championTeamId String?
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt

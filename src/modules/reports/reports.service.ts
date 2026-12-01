@@ -35,6 +35,24 @@ async function assertReportable(userId: string, t: Pick<Body, "targetType" | "ta
       if (!c) throw missing();
       return;
     }
+    case "TOURNAMENT": {
+      const tournament = await prisma.tournament.findFirst({
+        where: { id: t.targetId, hiddenByAdmin: false, createdBy: { status: "ACTIVE" } },
+        select: { createdById: true },
+      });
+      if (!tournament) throw missing();
+      if (tournament.createdById === userId) throw own();
+      return;
+    }
+    case "TEAM_CHALLENGE": {
+      const challenge = await prisma.teamChallenge.findFirst({
+        where: { id: t.targetId, hiddenByAdmin: false, team: { captain: { status: "ACTIVE" } } },
+        select: { createdById: true, team: { select: { captainId: true } } },
+      });
+      if (!challenge) throw missing();
+      if (challenge.createdById === userId || challenge.team.captainId === userId) throw own();
+      return;
+    }
     case "RATING": {
       const r = await prisma.rating.findUnique({ where: { id: t.targetId }, select: { raterId: true } });
       if (!r) throw missing();

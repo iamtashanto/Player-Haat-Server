@@ -1,0 +1,42 @@
+name: Server CI
+
+on:
+  pull_request:
+  push:
+    branches: [release/v1]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: playerhaat
+          POSTGRES_PASSWORD: playerhaat
+          POSTGRES_DB: playerhaat_test
+        ports:
+          - 5443:5432
+        options: >-
+          --health-cmd "pg_isready -U playerhaat -d playerhaat_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://playerhaat:playerhaat@localhost:5443/playerhaat_test?schema=public
+      TEST_DATABASE_URL: postgresql://playerhaat:playerhaat@localhost:5443/playerhaat_test?schema=public
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --global pnpm@12.3.4
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm prisma:generate
+      - run: pnpm typecheck
+      - run: pnpm build
+      - run: pnpm test

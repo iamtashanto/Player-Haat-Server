@@ -24,14 +24,14 @@ Do these **in order**. Every command is run from `server/` unless it says otherw
 
 ## 3. Install and build
 ```bash
-cd server && npm ci && npx prisma generate && npm run build
+cd server && pnpm install --frozen-lockfile && pnpm prisma:generate && pnpm build
 cd ../web && pnpm install --frozen-lockfile && pnpm build     # firebase is gone from the lockfile
 cd ../admin && pnpm install --frozen-lockfile && pnpm build
 ```
 
 ## 4. Migrations (one command applies all, in this order)
 ```bash
-npx prisma migrate deploy
+pnpm prisma:deploy
 ```
 | # | migration | what it does |
 |---|---|---|

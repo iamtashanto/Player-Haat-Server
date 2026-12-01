@@ -36,7 +36,7 @@ export function createApp() {
       customLogLevel: (_req, res, err) =>
         err || res.statusCode >= 500 ? "error" : res.statusCode >= 400 ? "warn" : "info",
       serializers: {
-        req: (req) => ({ id: req.id, method: req.method, url: req.url }),
+        req: (req) => ({ id: req.id, method: req.method, url: req.url?.split("?", 1)[0] }),
         res: (res) => ({ statusCode: res.statusCode }),
       },
     }),
