@@ -5,6 +5,7 @@ import { logger } from "../../lib/logger.js";
 import { prisma } from "../../lib/prisma.js";
 import { locationInclude } from "../locations/location.service.js";
 import { notify } from "../notifications/notifier.js";
+import { lockRequest } from "../requests/request-lock.js";
 import { createRequest } from "../requests/requests.service.js";
 import { MAX_SERIES_PER_ORGANISER, type updateSeriesBody } from "./series.schema.js";
 
@@ -82,18 +83,17 @@ const load = async (id: string) => {
 
 /** Makes a match weekly. The source game becomes the first game of the series. */
 export async function fromRequest(userId: string, requestId: string, title: string) {
-  const game = await prisma.playerRequest.findUnique({ where: { id: requestId } });
-  if (!game) throw AppError.notFound("REQUEST_NOT_FOUND", "Request not found");
-  if (game.createdById !== userId) throw AppError.forbidden("REQUEST_NOT_OWNER", "Only the person who posted this match can make it weekly");
-  if (game.kind !== "MATCH") throw AppError.conflict("SERIES_MATCH_ONLY", "Only matches can repeat weekly, not events");
-  if (game.seriesId) throw AppError.conflict("SERIES_EXISTS", "This game is already part of a weekly series");
   if (title.trim().length < 2) throw AppError.invalid("title", "Give the weekly game a name");
-  const mine = await prisma.gameSeries.count({ where: { createdById: userId, isActive: true } });
-  if (mine >= MAX_SERIES_PER_ORGANISER) throw AppError.conflict("SERIES_LIMIT", `You can run at most ${MAX_SERIES_PER_ORGANISER} weekly games`);
-
-  const local = new Date(game.matchAt.getTime() + OFFSET_MS);
-  const startTime = `${String(local.getUTCHours()).padStart(2, "0")}:${String(local.getUTCMinutes()).padStart(2, "0")}`;
   const series = await prisma.$transaction(async (tx) => {
+    const game = await lockRequest(tx, requestId);
+    if (game.createdById !== userId) throw AppError.forbidden("REQUEST_NOT_OWNER", "Only the person who posted this match can make it weekly");
+    if (game.kind !== "MATCH") throw AppError.conflict("SERIES_MATCH_ONLY", "Only matches can repeat weekly, not events");
+    if (game.seriesId) throw AppError.conflict("SERIES_EXISTS", "This game is already part of a weekly series");
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+    const mine = await tx.gameSeries.count({ where: { createdById: userId, isActive: true } });
+    if (mine >= MAX_SERIES_PER_ORGANISER) throw AppError.conflict("SERIES_LIMIT", `You can run at most ${MAX_SERIES_PER_ORGANISER} weekly games`);
+    const local = new Date(game.matchAt.getTime() + OFFSET_MS);
+    const startTime = `${String(local.getUTCHours()).padStart(2, "0")}:${String(local.getUTCMinutes()).padStart(2, "0")}`;
     const s = await tx.gameSeries.create({
       data: {
         createdById: userId,
@@ -103,6 +103,12 @@ export async function fromRequest(userId: string, requestId: string, title: stri
         upazilaId: game.upazilaId,
         unionId: game.unionId,
         venueText: game.venueText,
+        venueLat: game.venueLat,
+        venueLng: game.venueLng,
+        groundFee: game.groundFee,
+        feeMode: game.feeMode,
+        feePayTo: game.feePayTo,
+        isTurf: game.isTurf,
         weekday: local.getUTCDay(),
         startTime,
         positionsNeeded: game.positionsNeeded,
@@ -192,6 +198,12 @@ export async function postDueSeriesGames(now = new Date()): Promise<number> {
           sportId: s.sportId,
           matchAt: matchAt.toISOString(),
           venueText: s.venueText,
+          venueLat: s.venueLat,
+          venueLng: s.venueLng,
+          groundFee: s.groundFee,
+          feeMode: s.feeMode,
+          feePayTo: s.feePayTo,
+          isTurf: s.isTurf,
           districtId: s.districtId,
           upazilaId: s.upazilaId,
           unionId: s.unionId,
@@ -204,19 +216,21 @@ export async function postDueSeriesGames(now = new Date()): Promise<number> {
           joinMode: s.joinMode,
           teamId: s.teamId,
           kind: "MATCH",
-        } as Parameters<typeof createRequest>[1],
-        { seriesId: s.id },
+        },
+        { seriesId: s.id, seriesAsOf: now, seriesUpdatedAt: s.updatedAt },
       );
       posted++;
       const regulars = s.members.map((m) => m.userId).filter((u) => u !== s.createdById);
       if (regulars.length)
         notify({
           userIds: regulars,
+          senderId: s.createdById,
           type: "SERIES_GAME_POSTED",
           data: { requestId: game.id, seriesId: s.id },
           params: { sport: { bn: s.sport.nameBn, en: s.sport.nameEn }, venue: s.venueText, when: matchAt, heading: s.title },
         });
     } catch (err) {
+      if (err instanceof AppError && err.code === "SERIES_GAME_ALREADY_HANDLED") continue;
       // e.g. the organiser is at the active-games limit: leave it for the next run
       logger.warn({ err, seriesId: s.id }, "series game not posted");
     }

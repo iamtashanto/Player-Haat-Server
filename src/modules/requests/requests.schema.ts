@@ -47,6 +47,7 @@ export const createRequestBody = z.strictObject({
 // Sport and location are fixed once posted: players were matched and notified on them.
 export const updateRequestBody = z
   .strictObject({
+    applyToSeries: z.literal(true).openapi({ description: "Apply the edited match settings to its recurring template for future posts." }),
     matchAt: z.string().datetime({ offset: true }),
     venueText: z.string().trim().min(1).max(200),
     positionsNeeded: positions,
@@ -77,6 +78,7 @@ export const feedQuery = pageQuery
     upazilaId: qid.optional(),
     unionId: qid.optional(),
     isPaid: z.stringbool().optional(),
+    hasGroundFee: z.stringbool().optional(),
     kind: z.enum(["MATCH", "EVENT"]).optional().openapi({ description: "Only matches, or only events (recruiters' trials and camps)." }),
     turf: z.stringbool().optional().openapi({ description: "true: only games on a turf or rented ground." }),
     forMe: z.stringbool().optional().openapi({ description: "true: only games that fit my player profile: a sport I play, a position I play (or any position), within how far I will travel, and a fee I accept. Same rule as the new-game notifications. Ignored without a player profile." }),
@@ -89,14 +91,26 @@ export const feedQuery = pageQuery
   .refine((q) => q.sort !== "near" || q.nearDistrictId !== undefined, { message: "sort=near requires nearDistrictId", path: ["nearDistrictId"] });
 
 export const mapQuery = z.object({
+  nearDistrictId: qid.optional(),
+  nearUpazilaId: qid.optional(),
+  nearUnionId: qid.optional(),
+  unionId: qid.optional(),
+  position: z.string().trim().min(1).max(20).optional(),
+  isPaid: z.stringbool().optional(),
+  hasGroundFee: z.stringbool().optional(),
+  excludeMine: z.stringbool().optional().openapi({ description: "Authenticated map only: hide games I posted, like the feed." }),
   sportId: qid.optional(),
   districtId: qid.optional(),
   upazilaId: qid.optional(),
   kind: z.enum(["MATCH", "EVENT"]).optional(),
   turf: z.stringbool().optional(),
-});
+}).refine((q) => !q.position || q.sportId !== undefined, { message: "position requires sportId", path: ["position"] });
 
 export const featuredQuery = z.object({
+  unionId: qid.optional(),
+  isPaid: z.stringbool().optional(),
+  hasGroundFee: z.stringbool().optional(),
+  position: z.string().trim().min(1).max(20).optional(),
   kind: z.enum(["MATCH", "EVENT"]).optional(),
   sportId: qid.optional(),
   districtId: qid.optional(),
@@ -124,6 +138,7 @@ const RequestItem = z
     budgetMin: z.number().nullable(),
     budgetMax: z.number().nullable(),
     notes: z.string().nullable(),
+    opponentTeam: z.object({ id: z.string(), name: z.string(), logoUrl: z.string().nullable() }).nullable(),
     team: z.object({ id: z.string(), name: z.string(), logoUrl: z.string().nullable() }).nullable(),
     captain: z.object({ name: z.string(), avatarUrl: z.string().nullable(), rating: z.object({ average: z.number(), count: z.number(), isNew: z.boolean() }), recruiterId: z.string().nullable(), recruiterVerified: z.boolean(), logoUrl: z.string().nullable() }),
     kind: z.enum(["MATCH", "EVENT"]),
@@ -168,6 +183,7 @@ registerRoute({ method: "post", path: "/requests/{id}/result/confirm", tag: T, s
 registerRoute({ method: "post", path: "/requests/{id}/result/reject", tag: T, summary: "Reject the score (opponent captain)", description: "Unlinks the score from your team. It stays on the match but never counts in standings.", auth: true, params: requestParams, response: RequestItem, errors: [403, 404, 409] });
 const MapGame = z.object({
   id: z.string(),
+  nearbyRank: z.number().int().min(0).max(3).optional().openapi({ description: "When nearDistrictId is set: same union (0), upazila (1), district (2), or elsewhere (3)." }),
   lat: z.number(),
   lng: z.number(),
   exact: z.boolean().openapi({ description: "true: the organiser pinned the ground. false: the centre of the upazila (approximate)." }),
@@ -178,8 +194,9 @@ const MapGame = z.object({
   venueText: z.string(),
   spotsLeft: z.number().int(),
   isPaid: z.boolean(),
+  groundFeeShare: z.number().int().nullable(),
 });
-registerRoute({ method: "get", path: "/requests/map", tag: T, summary: "Open games as map points", description: "Open, upcoming games (up to 300) with a position: the pinned ground, else the centre of the upazila (`exact: false`). Same visibility rules as the feed, minus the person filter: your own games are included.", auth: true, query: mapQuery, response: z.array(MapGame), errors: [422] });
+registerRoute({ method: "get", path: "/requests/map", tag: T, summary: "Open games as map points", description: "Open, upcoming games (up to 300) with a position: the pinned ground, else the centre of the upazila (`exact: false`). Includes your own games unless excludeMine is set.", auth: true, query: mapQuery, response: z.array(MapGame), errors: [422] });
 registerRoute({ method: "get", path: "/public/requests/map", tag: "Public", summary: "Open games as map points (signed out)", description: "Same as `GET /requests/map` without sign-in.", query: mapQuery, response: z.array(MapGame), errors: [422] });
 registerRoute({ method: "get", path: "/requests/{id}/weather", tag: T, summary: "Rain outlook for the game", description: "From Open-Meteo, for the centre of the game's area (no user data is sent). `null` when the match is past, more than 14 days away, or the forecast can't be fetched.", auth: true, params: requestParams, response: z.object({ level: z.enum(["LIKELY", "POSSIBLE", "UNLIKELY"]), rainChance: z.number().int().openapi({ description: "Highest chance of rain, percent, during the two hours of play." }), rainMm: z.number() }).nullable(), errors: [404] });
 registerRoute({ method: "post", path: "/requests/{id}/complete", tag: T, summary: "Mark the match completed", description: "Only after the match time and with at least one accepted player. Starts the 7-day rating window.", auth: true, params: requestParams, response: RequestItem, errors: [403, 404, 409] });

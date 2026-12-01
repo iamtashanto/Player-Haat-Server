@@ -127,6 +127,7 @@ export async function send(userId: string, id: string, text: string) {
   const others = [g.createdById, ...g.applications.map((a) => a.playerId)].filter((u) => u !== userId);
   notify({
     userIds: others,
+    senderId: userId,
     type: "GAME_MESSAGE",
     data: { gameId: id },
     params: { sport: { bn: g.sport.nameBn, en: g.sport.nameEn }, venue: g.venueText, actor: m.sender.name, text: text.slice(0, 120) },

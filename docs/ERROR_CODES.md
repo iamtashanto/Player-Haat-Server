@@ -10,7 +10,7 @@ Every error response has this shape — the app should translate `error.code`, n
 
 `VALIDATION_ERROR` (422) carries `details: [{ path, code, message }]`, one per bad field.
 
-205 codes. Messages are developer-facing English and may change; **codes are stable**.
+218 codes. Messages are developer-facing English and may change; **codes are stable**.
 
 ## ADMIN
 
@@ -38,6 +38,7 @@ Every error response has this shape — the app should translate `error.code`, n
 
 | Code | HTTP | Developer message | Raised in |
 |---|---|---|---|
+| `ATTENDANCE_ALREADY_MARKED` | 409 | The organiser already marked your attendance | `modules/series/weekly-roster.ts` |
 | `ATTENDANCE_ALREADY_RATED` | 409 | You already reviewed this player; a no-show can't be added | `modules/games/games.service.ts` |
 | `ATTENDANCE_CONFLICT` | 409 | This player was marked as having attended | `modules/ratings/ratings.service.ts` |
 | `ATTENDANCE_WINDOW_CLOSED` | 409 | Attendance can be marked for… | `modules/games/games.service.ts` |
@@ -51,7 +52,7 @@ Every error response has this shape — the app should translate `error.code`, n
 | `AUTH_CHALLENGE_INVALID` | 401 | This sign-in step expired. Start again. | `modules/admin/admin-auth.service.ts` |
 | `AUTH_EMAIL_ALREADY_VERIFIED` | 409 | Email is already verified | `modules/auth/auth.service.ts` |
 | `AUTH_EMAIL_TAKEN` | 409 | Email already registered | `modules/auth/auth.service.ts` |
-| `AUTH_FORBIDDEN` | 403 | Signed in, but not allowed to do this | `middlewares/auth.ts`, `modules/chat/chat.service.ts` |
+| `AUTH_FORBIDDEN` | 403 | Signed in, but not allowed to do this | `middlewares/auth.ts` |
 | `AUTH_INVALID_CREDENTIALS` | 401 | Invalid email or password | `modules/auth/auth.service.ts` |
 | `AUTH_INVALID_OTP` | 400 | Invalid code | `modules/auth/auth.service.ts`, `modules/auth/otp.service.ts` |
 | `AUTH_INVALID_REFRESH_TOKEN` | 401 | Unknown or logged-out refresh token | `modules/auth/token.service.ts` |
@@ -120,6 +121,8 @@ Every error response has this shape — the app should translate `error.code`, n
 | Code | HTTP | Developer message | Raised in |
 |---|---|---|---|
 | `CONTACT_LOCKED` | 403 | This player shares their number only with people they've accepted | `modules/contact/contact.service.ts` |
+| `CONTACT_TARGET_NOT_FOUND` | 404 | Person not found | `modules/contact/contact-controls.routes.ts`, `modules/contact/contact-controls.service.ts` |
+| `CONTACT_UNAVAILABLE` | 403 | This contact is unavailable | `modules/contact/contact.service.ts` |
 
 ## CONVERSATION
 
@@ -214,6 +217,7 @@ Every error response has this shape — the app should translate `error.code`, n
 | `INVITE_LIMIT` | 429 | You can send up to… | `modules/invites/invites.service.ts` |
 | `INVITE_NOT_FOUND` | 404 | Invitation not found | `modules/invites/invites.service.ts` |
 | `INVITE_NOT_PENDING` | 409 | This invitation is already… | `modules/invites/invites.service.ts` |
+| `INVITE_UNAVAILABLE` | 403 | This invitation is unavailable | `modules/invites/invites.service.ts` |
 
 ## LOCATION
 
@@ -348,10 +352,10 @@ Every error response has this shape — the app should translate `error.code`, n
 | `REQUEST_LIMIT` | 409 | You can have at most… | `modules/requests/requests.service.ts` |
 | `REQUEST_NO_ACCEPTED_PLAYERS` | 409 | No players were accepted — cancel the request instead | `modules/requests/requests.service.ts` |
 | `REQUEST_NOT_COMPLETED` | 409 | You can rate once the poster marks the match completed | `modules/ratings/ratings.service.ts` |
-| `REQUEST_NOT_FOUND` | 404 | Request not found | `modules/admin/admin.service.ts`, `modules/applications/applications.service.ts`, `modules/games/games.service.ts`, `modules/public/public.routes.ts`, `modules/ratings/ratings.service.ts`, `modules/requests/request-lock.ts`, `modules/requests/requests.service.ts`, `modules/series/series.service.ts` |
+| `REQUEST_NOT_FOUND` | 404 | Request not found | `modules/admin/admin.service.ts`, `modules/applications/applications.service.ts`, `modules/games/games.service.ts`, `modules/public/public.routes.ts`, `modules/ratings/ratings.service.ts`, `modules/requests/request-lock.ts`, `modules/requests/requests.service.ts` |
 | `REQUEST_NOT_HIDDEN` | 409 | Not hidden | `modules/admin/admin.service.ts` |
 | `REQUEST_NOT_OPEN` | 409 | This request is… | `modules/applications/applications.service.ts`, `modules/games/games.service.ts`, `modules/requests/requests.service.ts` |
-| `REQUEST_NOT_OWNER` | 403 | Only the poster can see applicants | `modules/applications/applications.service.ts`, `modules/games/games.service.ts`, `modules/requests/requests.service.ts`, `modules/series/series.service.ts` |
+| `REQUEST_NOT_OWNER` | 403 | Only the poster can see applicants | `modules/applications/applications.service.ts`, `modules/games/games.service.ts`, `modules/requests/requests.service.ts`, `modules/series/series.service.ts`, `modules/series/weekly-roster.ts` |
 | `REQUEST_NOT_STARTED` | 409 | The game hasn't started yet | `modules/games/games.service.ts`, `modules/requests/requests.service.ts` |
 | `REQUEST_OWN` | 403 | You can't apply to your own request | `modules/applications/applications.service.ts` |
 
@@ -371,17 +375,26 @@ Every error response has this shape — the app should translate `error.code`, n
 |---|---|---|---|
 | `ROUTE_NOT_FOUND` | 404 | Cannot… | `(shared middleware)`, `middlewares/not-found.ts` |
 
+## SAVED
+
+| Code | HTTP | Developer message | Raised in |
+|---|---|---|---|
+| `SAVED_SEARCH_LIMIT` | 409 | You can save up to 10 searches | `modules/requests/saved-searches.ts` |
+| `SAVED_SEARCH_NOT_FOUND` | 404 | Saved search not found | `modules/requests/saved-searches.ts` |
+
 ## SERIES
 
 | Code | HTTP | Developer message | Raised in |
 |---|---|---|---|
 | `SERIES_EXISTS` | 409 | This game is already part of a weekly series | `modules/series/series.service.ts` |
+| `SERIES_GAME_ALREADY_HANDLED` | 409 | This weekly game has already been handled | `modules/requests/requests.service.ts` |
 | `SERIES_LIMIT` | 409 | You can run at most… | `modules/series/series.service.ts` |
 | `SERIES_MATCH_ONLY` | 409 | Only matches can repeat weekly, not events | `modules/series/series.service.ts` |
 | `SERIES_NOT_FOUND` | 404 | Weekly game not found | `modules/series/series.service.ts` |
 | `SERIES_NOT_OWNER` | 403 | Only the organiser can change this weekly game | `modules/series/series.service.ts` |
 | `SERIES_OWN` | 409 | You run this weekly game | `modules/series/series.service.ts` |
 | `SERIES_PAUSED` | 409 | This weekly game is paused | `modules/series/series.service.ts` |
+| `SERIES_UPDATE_REQUIRES_WEEKLY` | 409 | Make the game weekly before editing its recurring template | `modules/requests/requests.service.ts` |
 
 ## SERVICE
 
@@ -506,3 +519,13 @@ Every error response has this shape — the app should translate `error.code`, n
 | Code | HTTP | Developer message | Raised in |
 |---|---|---|---|
 | `WEB_PUSH_NOT_CONFIGURED` | 503 | Web push isn't set up on this server | `modules/notifications/notifications.service.ts` |
+
+## WEEKLY
+
+| Code | HTTP | Developer message | Raised in |
+|---|---|---|---|
+| `WEEKLY_CHECK_IN_CLOSED` | 409 | Check-in opens 30 minutes before the match and closes two hours after it starts | `modules/series/weekly-roster.ts` |
+| `WEEKLY_CHECK_IN_UNAVAILABLE` | 403 | Only accepted players can check in | `modules/series/weekly-roster.ts` |
+| `WEEKLY_GAME_NOT_FOUND` | 404 | Weekly game not found | `modules/series/weekly-roster.ts` |
+| `WEEKLY_RSVP_CLOSED` | 409 | RSVP is closed | `modules/series/weekly-roster.ts` |
+| `WEEKLY_RSVP_UNAVAILABLE` | 403 | Join the weekly regulars or be accepted for this game first | `modules/series/weekly-roster.ts` |

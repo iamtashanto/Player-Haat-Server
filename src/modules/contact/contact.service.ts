@@ -7,6 +7,7 @@ import { getPricing } from "../app-config/app-config.service.js";
 import { spendCredits } from "../billing/credits.service.js";
 import { notify } from "../notifications/notifier.js";
 import type { contactViewsQuery } from "./contact.schema.js";
+import { isBlocked } from "./contact-controls.service.js";
 import { haveAcceptedRelation } from "./relation.js";
 
 const DAY_MS = 86_400_000;
@@ -24,6 +25,7 @@ async function loadTarget(profileId: string) {
 type Access = { state: "OPEN" | "RELATED" | "LOCKED"; visibility: ContactVisibility };
 
 async function accessFor(viewerId: string, target: { userId: string; contactVisibility: ContactVisibility }): Promise<Access> {
+  if (await isBlocked(viewerId, target.userId)) throw AppError.forbidden("CONTACT_UNAVAILABLE", "This contact is unavailable");
   if (await haveAcceptedRelation(viewerId, target.userId)) return { state: "RELATED", visibility: target.contactVisibility };
   return { state: target.contactVisibility === "ON_TAP" ? "OPEN" : "LOCKED", visibility: target.contactVisibility };
 }
@@ -93,6 +95,7 @@ export async function revealContact(viewerId: string, profileId: string) {
     const viewer = await prisma.user.findUniqueOrThrow({ where: { id: viewerId }, select: { name: true, recruiterProfile: { select: { id: true, organization: true } } } });
     notify({
       userIds: [target.userId],
+      senderId: viewerId,
       type: "CONTACT_VIEWED",
       data: { profileId, ...(viewer.recruiterProfile && { recruiterId: viewer.recruiterProfile.id }) },
       params: { actor: viewer.recruiterProfile?.organization ? `${viewer.name} · ${viewer.recruiterProfile.organization}` : viewer.name },

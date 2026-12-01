@@ -9,7 +9,7 @@ import { storage } from "../../lib/storage/index.js";
 import { isOwnedBy } from "../../lib/storage/paths.js";
 import { assertValidLocation, locationInclude } from "../locations/location.service.js";
 import { notify } from "../notifications/notifier.js";
-import { MAX_TEAMS_PER_CAPTAIN, MAX_TEAM_MEMBERS, type createTeamBody, type joinBody, type updateTeamBody } from "./teams.schema.js";
+import { MAX_TEAMS_PER_CAPTAIN, MAX_TEAM_MEMBERS, type createTeamBody, type joinBody, type updateTeamBody, type teamSearchQuery } from "./teams.schema.js";
 
 const include = {
   sport: { select: { id: true, code: true, nameBn: true, nameEn: true } },
@@ -147,4 +147,16 @@ export async function remove(userId: string, id: string) {
   await prisma.team.delete({ where: { id } }); // members cascade; requests keep going without the team (SetNull)
   await deleteImagesQuietly([t.logoPublicId]);
   return { deleted: true };
+}
+
+export function search(q: z.infer<typeof teamSearchQuery>) {
+  return prisma.team.findMany({
+    where: {
+      name: { contains: q.name, mode: "insensitive" }, sportId: q.sportId,
+      captain: { status: "ACTIVE" }, ...(q.excludeId && { id: { not: q.excludeId } }),
+    },
+    select: { id: true, name: true, district: { select: { id: true, nameBn: true, nameEn: true } } },
+    orderBy: [{ name: "asc" }, { id: "asc" }],
+    take: 20,
+  });
 }

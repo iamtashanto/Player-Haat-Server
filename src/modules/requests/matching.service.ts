@@ -2,6 +2,8 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../../lib/prisma.js";
 import { notify, runInBackground } from "../notifications/notifier.js";
 
+import { savedSearchRecipients } from "./saved-searches.js";
+
 /** Upper bound on how many players one new request can notify (spam and FCM cost control). */
 export const MAX_FANOUT = 200;
 
@@ -68,11 +70,17 @@ export function announceNewRequest(requestId: string) {
       include: { sport: { select: { nameBn: true, nameEn: true } } },
     });
     if (!r || r.status !== "OPEN" || r.isHidden) return;
+    const [matching, saved] = await Promise.all([findMatchingPlayerIds(r), savedSearchRecipients(r)]);
+    const params = { sport: { bn: r.sport.nameBn, en: r.sport.nameEn }, venue: r.venueText, when: r.matchAt };
+    const data = { requestId: r.id };
+    const savedIds = new Set(saved);
+    notify({ userIds: saved, senderId: r.createdById, type: "SAVED_SEARCH_MATCH", data, params, expiresAt: r.matchAt });
     notify({
-      userIds: await findMatchingPlayerIds(r),
+      userIds: matching.filter((id) => !savedIds.has(id)),
+      senderId: r.createdById,
       type: "NEW_MATCHING_REQUEST",
-      data: { requestId: r.id },
-      params: { sport: { bn: r.sport.nameBn, en: r.sport.nameEn }, venue: r.venueText, when: r.matchAt },
+      data,
+      params,
     });
   });
 }

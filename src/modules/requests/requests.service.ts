@@ -11,7 +11,7 @@ import { spendCredits } from "../billing/credits.service.js";
 import { announceNewRequest } from "./matching.service.js";
 import { notifyPromotions, promoteWaitlist } from "../applications/applications.service.js";
 import { lockRequest } from "./request-lock.js";
-import { toRequest, requestInclude, type RequestRow, type ViewerContext } from "./requests.presenter.js";
+import { toRequest, requestInclude, groundFeeShare, type RequestRow, type ViewerContext } from "./requests.presenter.js";
 import { MAX_DAYS_AHEAD, MAX_OPEN_REQUESTS, type createRequestBody, type featuredQuery, type mapQuery, type resultBody, type feedQuery, type mineQuery, type updateRequestBody } from "./requests.schema.js";
 
 type Tx = Prisma.TransactionClient;
@@ -118,7 +118,7 @@ async function assertPositionsFor(sportId: number, positions: string[]) {
 
 // ───────────────────────── create ─────────────────────────
 
-export async function createRequest(userId: string, input: z.infer<typeof createRequestBody>, extra: { seriesId?: string } = {}) {
+export async function createRequest(userId: string, input: z.infer<typeof createRequestBody>, extra: { seriesId?: string; seriesAsOf?: Date; seriesUpdatedAt?: Date } = {}) {
   const sport = await prisma.sport.findFirst({ where: { id: input.sportId, isActive: true }, select: { id: true } });
   if (!sport) throw AppError.invalid("sportId", "Unknown or inactive sport");
 
@@ -150,7 +150,7 @@ export async function createRequest(userId: string, input: z.infer<typeof create
     throw AppError.conflict("REQUEST_LIMIT", `You can have at most ${MAX_OPEN_REQUESTS} active upcoming requests`);
   }
 
-  const created = await prisma.playerRequest.create({
+  const insert = (db: Prisma.TransactionClient): Promise<RequestRow> => db.playerRequest.create({
     data: {
       createdById: userId,
       teamId: input.teamId ?? null,
@@ -179,6 +179,16 @@ export async function createRequest(userId: string, input: z.infer<typeof create
     },
     include: requestInclude,
   });
+  const seriesId = extra.seriesId;
+  const created = seriesId ? await prisma.$transaction(async (tx) => {
+    const [series] = await tx.$queryRaw<{ isActive: boolean; updatedAt: Date }[]>`SELECT "isActive", "updatedAt" FROM "GameSeries" WHERE id = ${seriesId} FOR UPDATE`;
+    if (!series?.isActive || (extra.seriesUpdatedAt && series.updatedAt.getTime() !== extra.seriesUpdatedAt.getTime()) || await tx.playerRequest.count({
+      where: { seriesId, OR: [{ matchAt }, { status: { in: ["OPEN", "FILLED"] }, matchAt: { gt: extra.seriesAsOf ?? new Date() } }] },
+    })) {
+      throw AppError.conflict("SERIES_GAME_ALREADY_HANDLED", "This weekly game has already been handled");
+    }
+    return insert(tx);
+  }) : await insert(prisma);
 
   announceNewRequest(created.id);
   return presentOne(userId, created);
@@ -187,7 +197,13 @@ export async function createRequest(userId: string, input: z.infer<typeof create
 // ───────────────────────── map ─────────────────────────
 
 /** Open, upcoming games that can be drawn on a map: the organiser's pin, else the upazila (or district) centre. */
-export async function mapGames(q: z.infer<typeof mapQuery>) {
+function groundFeeFilter(hasFee?: boolean): Prisma.PlayerRequestWhereInput {
+  if (hasFee === undefined) return {};
+  if (hasFee) return { groundFee: { gt: 0 } };
+  return { AND: [{ OR: [{ groundFee: null }, { groundFee: 0 }] }] };
+}
+
+export async function mapGames(q: z.infer<typeof mapQuery>, viewerId?: string) {
   const rows = await prisma.playerRequest.findMany({
     where: {
       status: "OPEN",
@@ -198,12 +214,17 @@ export async function mapGames(q: z.infer<typeof mapQuery>) {
       ...(q.districtId && { districtId: q.districtId }),
       ...(q.upazilaId && { upazilaId: q.upazilaId }),
       ...(q.kind && { kind: q.kind }),
-    ...(q.turf !== undefined && { isTurf: q.turf }),
+      ...(q.unionId !== undefined && { unionId: q.unionId }),
+      ...(q.isPaid !== undefined && { isPaid: q.isPaid }),
+      ...groundFeeFilter(q.hasGroundFee),
+      ...(q.excludeMine && viewerId && { createdById: { not: viewerId } }),
+      ...(q.position && q.sportId !== undefined && { OR: [{ positionsNeeded: { has: q.position } }, { positionsNeeded: { isEmpty: true } }] }),
+      ...(q.turf !== undefined && { isTurf: q.turf }),
     },
     orderBy: [{ matchAt: "asc" }, { id: "asc" }],
     take: 300,
     select: {
-      id: true, kind: true, title: true, matchAt: true, venueText: true, playersNeeded: true, playersAccepted: true, isPaid: true, venueLat: true, venueLng: true,
+      id: true, kind: true, title: true, districtId: true, upazilaId: true, unionId: true, matchAt: true, venueText: true, playersNeeded: true, playersAccepted: true, isPaid: true, groundFee: true, feeMode: true, venueLat: true, venueLng: true,
       sport: { select: { id: true, code: true, nameBn: true, nameEn: true } },
       upazila: { select: { lat: true, lng: true } },
       district: { select: { lat: true, lng: true } },
@@ -213,7 +234,7 @@ export async function mapGames(q: z.infer<typeof mapQuery>) {
     const pin = r.venueLat != null && r.venueLng != null;
     const c = pin ? { lat: r.venueLat!, lng: r.venueLng! } : r.upazila.lat != null && r.upazila.lng != null ? r.upazila : r.district.lat != null && r.district.lng != null ? r.district : null;
     if (!c || c.lat == null || c.lng == null) return [];
-    return [{ id: r.id, lat: c.lat, lng: c.lng, exact: pin, kind: r.kind, title: r.title, sport: r.sport, matchAt: r.matchAt.toISOString(), venueText: r.venueText, spotsLeft: Math.max(0, r.playersNeeded - r.playersAccepted), isPaid: r.isPaid }];
+    return [{ id: r.id, lat: c.lat, lng: c.lng, exact: pin, kind: r.kind, title: r.title, sport: r.sport, matchAt: r.matchAt.toISOString(), venueText: r.venueText, spotsLeft: Math.max(0, r.playersNeeded - r.playersAccepted), isPaid: r.isPaid, groundFeeShare: groundFeeShare(r), ...(q.nearDistrictId !== undefined && { nearbyRank: areaRank(r, q) }) }];
   });
 }
 
@@ -243,6 +264,7 @@ export async function feed(viewerId: string, q: z.infer<typeof feedQuery>) {
     ...(q.upazilaId !== undefined && { upazilaId: q.upazilaId }),
     ...(q.unionId !== undefined && { unionId: q.unionId }),
     ...(q.isPaid !== undefined && { isPaid: q.isPaid }),
+    ...groundFeeFilter(q.hasGroundFee),
     ...(q.kind && { kind: q.kind }),
     ...(q.turf !== undefined && { isTurf: q.turf }),
     // A request listing no positions is open to everyone, so it matches any position filter.
@@ -286,6 +308,15 @@ export async function feed(viewerId: string, q: z.infer<typeof feedQuery>) {
 
 const NEAR_WINDOW = 300; // open games are few; rank a bounded window in memory and page it with an offset cursor
 
+function areaRank(
+  game: { unionId: number | null; upazilaId: number; districtId: number },
+  area: { nearUnionId?: number; nearUpazilaId?: number; nearDistrictId?: number },
+) {
+  if (game.unionId === area.nearUnionId) return 0;
+  if (game.upazilaId === area.nearUpazilaId) return 1;
+  return game.districtId === area.nearDistrictId ? 2 : 3;
+}
+
 /** Same union → same upazila → same district → rest, soonest first inside each band. */
 async function nearFeed(viewerId: string, where: Prisma.PlayerRequestWhereInput, q: z.infer<typeof feedQuery>) {
   const offset = (() => {
@@ -295,9 +326,7 @@ async function nearFeed(viewerId: string, where: Prisma.PlayerRequestWhereInput,
     return Number(m[1]);
   })();
   const rows = await prisma.playerRequest.findMany({ where, include: requestInclude, orderBy: [{ matchAt: "asc" }, { id: "asc" }], take: NEAR_WINDOW });
-  const rank = (r: { unionId: number | null; upazilaId: number; districtId: number }) =>
-    q.nearUnionId !== undefined && r.unionId === q.nearUnionId ? 0 : q.nearUpazilaId !== undefined && r.upazilaId === q.nearUpazilaId ? 1 : r.districtId === q.nearDistrictId ? 2 : 3;
-  const sorted = rows.map((r, i) => ({ r, i, k: rank(r) })).sort((a, b) => a.k - b.k || a.i - b.i).map((x) => x.r);
+  const sorted = rows.map((r, i) => ({ r, i, k: areaRank(r, q) })).sort((a, b) => a.k - b.k || a.i - b.i).map((x) => x.r);
   const items = sorted.slice(offset, offset + q.limit);
   const nextCursor = offset + q.limit < sorted.length ? `o:${offset + q.limit}` : null;
   const ctx = await viewerContext(viewerId, items);
@@ -353,14 +382,18 @@ export async function updateRequest(userId: string, id: string, patch: z.infer<t
       ...(patch.groundFee === null ? { feePayTo: null } : patch.feePayTo !== undefined ? { feePayTo: patch.feePayTo || null } : {}),
     };
 
-    const notifyAccepted =
+    const scheduleChanged =
       (patch.matchAt !== undefined && state.matchAt.getTime() !== r.matchAt.getTime()) ||
       (patch.venueText !== undefined && patch.venueText !== r.venueText);
 
+    const feeChanged = (patch.groundFee !== undefined && patch.groundFee !== r.groundFee)
+      || (patch.feeMode !== undefined && patch.feeMode !== r.feeMode)
+      || (patch.feePayTo !== undefined && (patch.feePayTo || null) !== r.feePayTo);
     const updated = await tx.playerRequest.update({
       where: { id },
       data: {
         matchAt: state.matchAt,
+        ...(scheduleChanged && { checkInCode: null, checkInExpiresAt: null }),
         ...(patch.venueText !== undefined && { venueText: patch.venueText }),
         ...(patch.notes !== undefined && { notes: patch.notes }),
         ...(patch.title !== undefined && r.kind === "EVENT" && { title: patch.title }),
@@ -377,9 +410,24 @@ export async function updateRequest(userId: string, id: string, patch: z.infer<t
       },
       include: requestInclude,
     });
+    if (patch.applyToSeries) {
+      if (!r.seriesId) throw AppError.conflict("SERIES_UPDATE_REQUIRES_WEEKLY", "Make the game weekly before editing its recurring template");
+      const local = new Date(updated.matchAt.getTime() + 6 * 60 * 60 * 1000);
+      await tx.gameSeries.update({
+        where: { id: r.seriesId },
+        data: {
+          weekday: local.getUTCDay(),
+          startTime: `${String(local.getUTCHours()).padStart(2, "0")}:${String(local.getUTCMinutes()).padStart(2, "0")}`,
+          venueText: updated.venueText, venueLat: updated.venueLat, venueLng: updated.venueLng,
+          groundFee: updated.groundFee, feeMode: updated.feeMode, feePayTo: updated.feePayTo, isTurf: updated.isTurf,
+          playersNeeded: updated.playersNeeded, positionsNeeded: updated.positionsNeeded, notes: updated.notes,
+          isPaid: updated.isPaid, budgetMin: updated.budgetMin, budgetMax: updated.budgetMax,
+        },
+      });
+    }
     // A higher headcount makes room: the waitlist moves up.
     const promoted = playersNeeded > r.playersNeeded ? await promoteWaitlist(tx, updated) : [];
-    return { updated, notifyAccepted, promoted };
+    return { updated, notifyAccepted: scheduleChanged || feeChanged, promoted };
   });
   if (promoted.length) notifyPromotions(updated, promoted);
 
@@ -539,6 +587,10 @@ export async function featured(viewerId: string, q: z.infer<typeof featuredQuery
       boostedUntil: { gt: new Date() },
       createdById: { not: viewerId },
       createdBy: { status: "ACTIVE" },
+      ...(q.unionId !== undefined && { unionId: q.unionId }),
+      ...(q.isPaid !== undefined && { isPaid: q.isPaid }),
+      ...groundFeeFilter(q.hasGroundFee),
+      ...(q.position && q.sportId !== undefined && { OR: [{ positionsNeeded: { has: q.position } }, { positionsNeeded: { isEmpty: true } }] }),
       ...(q.kind && { kind: q.kind }),
       ...(q.sportId !== undefined && { sportId: q.sportId }),
       ...(q.districtId !== undefined && { districtId: q.districtId }),

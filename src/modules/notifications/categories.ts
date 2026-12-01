@@ -13,6 +13,7 @@ const BY_TYPE: Record<NotificationType, Category> = {
   REQUEST_UPDATED: "games",
   REQUEST_FILLED: "games",
   WAITLIST_PROMOTED: "games",
+  SAVED_SEARCH_MATCH: "games",
   SERIES_GAME_POSTED: "games",
   RESULT_POSTED: "games",
   RAIN_ALERT: "games",

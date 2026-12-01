@@ -54,3 +54,15 @@ registerRoute({ method: "post", path: "/teams/{id}/join-code", ...A, summary: "R
 registerRoute({ method: "post", path: "/teams/{id}/leave", ...A, summary: "Leave a team", params: teamParams, response: z.object({ left: z.boolean() }), errors: [404, 409] });
 registerRoute({ method: "delete", path: "/teams/{id}/members/{memberId}", ...A, summary: "Remove a member (captain)", params: memberParams, response: Team, errors: [403, 404, 409] });
 registerRoute({ method: "delete", path: "/teams/{id}", ...A, summary: "Delete my team (captain)", description: "Requests posted for it stay, without the team.", params: teamParams, response: z.object({ deleted: z.boolean() }), errors: [403, 404] });
+
+export const teamSearchQuery = z.object({
+  name: z.string().trim().min(2).max(80),
+  sportId: z.coerce.number().int().positive(),
+  excludeId: z.string().min(1).max(40).optional(),
+});
+registerRoute({
+  method: "get", path: "/teams/search", tag: "Teams", summary: "Find registered opponent teams by name and sport",
+  auth: true, query: teamSearchQuery,
+  response: z.array(z.object({ id: z.string(), name: z.string(), district: z.object({ id: z.number(), nameBn: z.string(), nameEn: z.string() }) })),
+  errors: [422],
+});

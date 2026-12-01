@@ -2,6 +2,7 @@ import type { z } from "zod";
 import { AppError } from "../../lib/errors.js";
 import { cursorArgs, toPage } from "../../lib/pagination.js";
 import { prisma } from "../../lib/prisma.js";
+import { blockedContacts, isBlocked } from "../contact/contact-controls.service.js";
 import { cardExtras } from "../players/reliability.service.js";
 import { notify, runInBackground } from "../notifications/notifier.js";
 import { notifyFilled } from "../notifications/triggers.js";
@@ -18,9 +19,9 @@ import type { applyBody } from "./applications.schema.js";
 const display = (r: RequestRow) => ({ sport: { bn: r.sport.nameBn, en: r.sport.nameEn }, venue: r.venueText, when: r.matchAt });
 
 const loadApplicant = async (id: string) => {
-  const row = await prisma.application.findUniqueOrThrow({ where: { id }, include: applicantInclude });
+  const row = await prisma.application.findUniqueOrThrow({ where: { id }, include: { ...applicantInclude, request: { select: { createdById: true } } } });
   const profile = row.player.playerProfile;
-  return toApplicant(row, profile ? await cardExtras([profile]) : undefined);
+  return toApplicant(row, profile ? await cardExtras([profile]) : undefined, await isBlocked(row.request.createdById, row.playerId));
 };
 
 /** Requests that must not accept (more) people. Order matters: the most specific reason wins. */
@@ -166,7 +167,8 @@ export async function listApplicants(userId: string, requestId: string, q: { cur
   });
   const { items, nextCursor } = toPage(rows, q.limit);
   const extras = await cardExtras(items.flatMap((a) => (a.player.playerProfile ? [a.player.playerProfile] : [])));
-  return { items: items.map((a) => toApplicant(a, extras)), nextCursor };
+  const blocked = await blockedContacts(userId, items.map((a) => a.playerId));
+  return { items: items.map((a) => toApplicant(a, extras, blocked.has(a.playerId))), nextCursor };
 }
 
 /** Shared by accept/reject: lock the request, verify the poster, re-read the application under the lock. */
@@ -296,5 +298,6 @@ export async function myApplications(userId: string, q: { cursor?: string; limit
     ...cursorArgs(q.cursor, q.limit),
   });
   const { items, nextCursor } = toPage(rows, q.limit);
-  return { items: items.map(toMyApplication), nextCursor };
+  const blocked = await blockedContacts(userId, items.map((a) => a.request.createdById));
+  return { items: items.map((a) => toMyApplication(a, blocked.has(a.request.createdById))), nextCursor };
 }

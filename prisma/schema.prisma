@@ -209,6 +209,7 @@ enum NotificationType {
   ANNOUNCEMENT // from the admin dashboard
   PROFILE_VIEWED // a recruiter opened your profile (once per recruiter per day)
   WAITLIST_PROMOTED // a spot opened in a full game you were waiting for
+  SAVED_SEARCH_MATCH
   SERIES_GAME_POSTED // this week's game of a series you are a regular in is up
   RESULT_POSTED // the organiser recorded the score of a game you played
   RAIN_ALERT // rain is likely at the time of a game you are in
@@ -340,6 +341,10 @@ model User {
   reportsFiled             Report[]                @relation("ReportReporter")
   reportsResolved          Report[]                @relation("ReportResolver")
   adminActions             AdminAction[]
+  contactControls          ContactControl[] @relation("ContactControlOwner")
+  controlledBy             ContactControl[] @relation("ContactControlTarget")
+  savedGameSearches        SavedGameSearch[]
+  weeklyRsvps              WeeklyRsvp[]
   gameSeries               GameSeries[]
   seriesMemberships        SeriesMember[]
   tournaments              Tournament[]
@@ -827,6 +832,9 @@ model PlayerRequest {
   isTurf         Boolean       @default(false) // played on a rented turf or ground, so a fee is normal
   groundFee      Int? // total ground rent in BDT, split between the players
   feePayTo       String? // where players send their share, e.g. "bKash 01XXXXXXXXX"; shown to accepted players only
+  weeklyRsvps    WeeklyRsvp[]
+  checkInCode    String?
+  checkInExpiresAt DateTime?
   seriesId       String?
   series         GameSeries?   @relation(fields: [seriesId], references: [id], onDelete: SetNull)
   result         MatchResult?
@@ -856,6 +864,12 @@ model GameSeries {
   upazilaId       Int
   unionId         Int?
   venueText       String
+  venueLat        Float?
+  venueLng        Float?
+  groundFee       Int?
+  feeMode         FeeMode @default(TOTAL)
+  feePayTo        String?
+  isTurf          Boolean @default(false)
   weekday         Int // 0 = Sunday … 6 = Saturday, Asia/Dhaka
   startTime       String // "HH:MM", Asia/Dhaka
   positionsNeeded String[]
@@ -1538,4 +1552,56 @@ model TelemetryEvent {
   @@index([kind, at])
   @@index([kind, name, at])
   @@index([fingerprint, at])
+}
+
+model ContactControl {
+  userId       String
+  targetUserId String
+  blocked      Boolean @default(false)
+  muted        Boolean @default(false)
+  user         User @relation("ContactControlOwner", fields: [userId], references: [id], onDelete: Cascade)
+  target       User @relation("ContactControlTarget", fields: [targetUserId], references: [id], onDelete: Cascade)
+
+  @@id([userId, targetUserId])
+  @@index([targetUserId])
+}
+
+model SavedGameSearch {
+  id          String @id @default(cuid())
+  userId      String
+  name        String
+  sportId     Int?
+  districtId  Int?
+  upazilaId   Int?
+  unionId     Int?
+  position    String?
+  kind        RequestKind?
+  isPaid      Boolean?
+  hasGroundFee Boolean?
+  weekday     Int?
+  startMinute Int?
+  endMinute   Int?
+  enabled     Boolean @default(true)
+  createdAt   DateTime @default(now())
+  user        User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([enabled, sportId, districtId])
+}
+
+enum WeeklyRsvpStatus {
+  GOING
+  MAYBE
+  DECLINED
+}
+
+model WeeklyRsvp {
+  requestId String
+  userId    String
+  status    WeeklyRsvpStatus
+  request   PlayerRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  user      User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([requestId, userId])
+  @@index([userId])
 }

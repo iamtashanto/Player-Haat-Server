@@ -939,8 +939,42 @@ export async function listReports(q: z.infer<typeof reportsQuery>) {
     ...cursorArgs(q.cursor, q.limit),
   });
   const { items, nextCursor } = toPage(rows, q.limit);
-  const counts = await Promise.all(items.map((r) => prisma.report.count({ where: { targetType: r.targetType, targetId: r.targetId, status: "OPEN" } })));
-  return { items: items.map((r, i) => toReport(r, counts[i])), nextCursor };
+  if (items.length === 0) return { items: [], nextCursor };
+  const ids = (type: string) => items.filter((r) => r.targetType === type).map((r) => r.targetId);
+  const [counts, players, requests, teams, tournaments, challenges, users, conversations, ratings] = await Promise.all([
+    prisma.report.groupBy({
+      by: ["targetType", "targetId"],
+      where: { status: "OPEN", OR: items.map(({ targetType, targetId }) => ({ targetType, targetId })) },
+      _count: { _all: true },
+    }),
+    prisma.playerProfile.findMany({ where: { id: { in: ids("PLAYER_PROFILE") } }, select: { id: true, user: { select: { name: true } } } }),
+    prisma.playerRequest.findMany({ where: { id: { in: ids("REQUEST") } }, select: { id: true, title: true, venueText: true } }),
+    prisma.team.findMany({ where: { id: { in: ids("TEAM") } }, select: { id: true, name: true } }),
+    prisma.tournament.findMany({ where: { id: { in: ids("TOURNAMENT") } }, select: { id: true, name: true } }),
+    prisma.teamChallenge.findMany({ where: { id: { in: ids("TEAM_CHALLENGE") } }, select: { id: true, team: { select: { name: true } } } }),
+    prisma.user.findMany({ where: { id: { in: ids("USER") } }, select: { id: true, name: true } }),
+    prisma.conversation.findMany({ where: { id: { in: ids("CONVERSATION") } }, select: { id: true, player: { select: { name: true } }, recruiter: { select: { name: true } } } }),
+    prisma.rating.findMany({ where: { id: { in: ids("RATING") } }, select: { id: true, rater: { select: { name: true } }, ratee: { select: { name: true } } } }),
+  ]);
+  const key = (type: string, id: string) => `${type}:${id}`;
+  const names = new Map([
+    ...players.map((r) => [key("PLAYER_PROFILE", r.id), r.user.name] as const),
+    ...requests.map((r) => [key("REQUEST", r.id), r.title ?? r.venueText] as const),
+    ...teams.map((r) => [key("TEAM", r.id), r.name] as const),
+    ...tournaments.map((r) => [key("TOURNAMENT", r.id), r.name] as const),
+    ...challenges.map((r) => [key("TEAM_CHALLENGE", r.id), r.team.name] as const),
+    ...users.map((r) => [key("USER", r.id), r.name] as const),
+    ...conversations.map((r) => [key("CONVERSATION", r.id), `${r.player.name} · ${r.recruiter.name}`] as const),
+    ...ratings.map((r) => [key("RATING", r.id), `${r.rater.name} → ${r.ratee.name}`] as const),
+  ]);
+  const openCounts = new Map(counts.map((r) => [key(r.targetType, r.targetId), r._count._all]));
+  return {
+    items: items.map((r) => {
+      const target = key(r.targetType, r.targetId);
+      return { ...toReport(r, openCounts.get(target) ?? 0), targetName: names.get(target) ?? null };
+    }),
+    nextCursor,
+  };
 }
 
 async function describeTarget(type: string, id: string) {
@@ -956,6 +990,10 @@ async function describeTarget(type: string, id: string) {
     case "TEAM": {
       const t = await prisma.team.findUnique({ where: { id } });
       return t && { kind: type, teamId: t.id, name: t.name, captainId: t.captainId };
+    }
+    case "CONVERSATION": {
+      const c = await prisma.conversation.findUnique({ where: { id }, select: { player: { select: { name: true } }, recruiter: { select: { name: true } } } });
+      return c && { kind: type, conversationId: id, player: c.player.name, recruiter: c.recruiter.name };
     }
     case "RATING": {
       const r = await prisma.rating.findUnique({ where: { id } });

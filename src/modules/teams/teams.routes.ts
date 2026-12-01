@@ -19,6 +19,7 @@ export const teamsRoutes = Router();
 
 teamsRoutes.post("/", createLimiter, validate({ body: s.createTeamBody }), async (req, res) => created(res, await svc.create(me(req), valid<B<typeof s.createTeamBody>>(req).body)));
 // Static paths before "/:id".
+teamsRoutes.get("/search", validate({ query: s.teamSearchQuery }), async (req, res) => ok(res, await svc.search(valid<unknown, unknown, B<typeof s.teamSearchQuery>>(req).query)));
 teamsRoutes.get("/mine", async (req, res) => ok(res, await svc.mine(me(req))));
 teamsRoutes.post("/join", requireRole("PLAYER"), joinLimiter, validate({ body: s.joinBody }), async (req, res) => ok(res, await svc.join(me(req), valid<B<typeof s.joinBody>>(req).body)));
 teamsRoutes.get("/:id", validate({ params: s.teamParams }), async (req, res) => ok(res, await svc.get(me(req), idOf(req))));

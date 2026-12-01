@@ -93,16 +93,20 @@ describe("the weekly job", () => {
 
   it("posts next week's game after the last one has started, copies the details, and tells the regulars once", async () => {
     const { org, game } = await organiserWithGame(48);
+    const venue = { venueLat: 21.99, venueLng: 90.22, isTurf: true, groundFee: 400, feeMode: "PER_PLAYER" as const, feePayTo: "bKash 01700000000" };
+    await prisma.playerRequest.update({ where: { id: game.id }, data: venue });
     const id = (await weekly(org.auth, game.id)).body.data.id as string;
     const p = await playerUser(w, "p@example.com", football());
     await call("post", `/series/${id}/regulars`, p.auth);
     // the game has been played: move it a week back so the next slot is in the future
     await prisma.playerRequest.update({ where: { id: game.id }, data: { matchAt: hoursFromNow(-1), status: "COMPLETED" } });
 
-    expect(await postDueSeriesGames()).toBe(1);
+    const runCounts = await Promise.all([postDueSeriesGames(), postDueSeriesGames()]);
+    expect(runCounts.reduce((a, b) => a + b)).toBe(1);
     const next = await prisma.playerRequest.findFirstOrThrow({ where: { seriesId: id, id: { not: game.id } } });
     const series = await prisma.gameSeries.findUniqueOrThrow({ where: { id } });
     expect(next).toMatchObject({ createdById: org.user.id, venueText: game.venueText, playersNeeded: 4, status: "OPEN", kind: "MATCH" });
+    expect(next).toMatchObject(venue);
     expect(next.matchAt.getTime()).toBeGreaterThan(Date.now());
     const local = new Date(next.matchAt.getTime() + 6 * 3_600_000);
     expect(local.getUTCDay()).toBe(series.weekday);
@@ -113,6 +117,25 @@ describe("the weekly job", () => {
     expect(await postDueSeriesGames()).toBe(0); // running again changes nothing
     await settle();
     expect(await notificationsOf(p.user.id, "SERIES_GAME_POSTED")).toHaveLength(1);
+  });
+
+  it("updates future weekly posts only when explicitly selected", async () => {
+    const { org, game } = await organiserWithGame();
+    const id = (await weekly(org.auth, game.id)).body.data.id;
+    const path = `/requests/${game.id}`;
+    expect((await call("patch", path, org.auth, { venueText: "Temporary pitch" })).status).toBe(200);
+    expect((await call("get", `/series/${id}`, org.auth)).body.data.venueText).toBe(game.venueText);
+
+    const matchAt = hoursFromNow(96);
+    const settings = { venueText: "New weekly pitch", groundFee: 200, feeMode: "PER_PLAYER" as const, venueLat: 21.99, venueLng: 90.22 };
+    expect((await call("patch", path, org.auth, { ...settings, matchAt: matchAt.toISOString(), applyToSeries: true })).status).toBe(200);
+    const series = await prisma.gameSeries.findUniqueOrThrow({ where: { id } });
+    expect(series).toMatchObject(settings);
+    expect(series.weekday).toBe(new Date(matchAt.getTime() + 6 * 3600000).getUTCDay());
+
+    await prisma.playerRequest.update({ where: { id: game.id }, data: { status: "COMPLETED", matchAt: hoursFromNow(-1) } });
+    expect(await postDueSeriesGames()).toBe(1);
+    expect(await prisma.playerRequest.findFirst({ where: { seriesId: id, id: { not: game.id } } })).toMatchObject(settings);
   });
 
   it("a paused series posts nothing; resuming brings it back; a cancelled game is not re-posted at once", async () => {

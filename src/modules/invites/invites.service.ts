@@ -3,6 +3,7 @@ import type { z } from "zod";
 import { AppError } from "../../lib/errors.js";
 import { cursorArgs, toPage } from "../../lib/pagination.js";
 import { prisma } from "../../lib/prisma.js";
+import { isBlocked } from "../contact/contact-controls.service.js";
 import { notify } from "../notifications/notifier.js";
 import { DECLINE_COOLDOWN_DAYS, MAX_INVITES_PER_DAY, type createInviteBody, type invitesQuery } from "./invites.schema.js";
 
@@ -21,7 +22,7 @@ async function sportOf(row: Invite, request: Row["request"]) {
 }
 
 async function present(row: Row, side: "recruiter" | "player") {
-  const accepted = row.status === "ACCEPTED";
+  const accepted = row.status === "ACCEPTED" && !(await isBlocked(row.recruiterId, row.profile.user.id));
   const r = row.recruiter;
   return {
     id: row.id,
@@ -50,6 +51,8 @@ export async function createInvite(recruiterId: string, input: z.infer<typeof cr
   });
   if (!target) throw AppError.notFound("PLAYER_PROFILE_NOT_FOUND", "Player not found");
 
+  if (await isBlocked(recruiterId, target.userId)) throw AppError.forbidden("INVITE_UNAVAILABLE", "This invitation is unavailable");
+
   let sportId = input.sportId ?? null;
   let request: Awaited<ReturnType<typeof loadOwnRequest>> = null;
   if (input.requestId) {
@@ -77,7 +80,7 @@ export async function createInvite(recruiterId: string, input: z.infer<typeof cr
   }
   const sport = await sportOf(row, row.request);
   const org = row.recruiter.recruiterProfile?.organization;
-  notify({ userIds: [target.userId], type: "INVITE_RECEIVED", data: { inviteId: row.id }, params: { actor: org ? `${row.recruiter.name} · ${org}` : row.recruiter.name, ...display(row.request, sport) } });
+  notify({ userIds: [target.userId], senderId: recruiterId, type: "INVITE_RECEIVED", data: { inviteId: row.id }, params: { actor: org ? `${row.recruiter.name} · ${org}` : row.recruiter.name, ...display(row.request, sport) } });
   return present(row, "recruiter");
 }
 
@@ -102,9 +105,12 @@ export const listReceived = (userId: string, q: z.infer<typeof invitesQuery>) =>
 async function transition(id: string, who: { recruiterId?: string; playerUserId?: string }, from: "PENDING", to: "ACCEPTED" | "DECLINED" | "WITHDRAWN") {
   const existing = await prisma.invite.findFirst({
     where: { id, ...(who.recruiterId && { recruiterId: who.recruiterId }), ...(who.playerUserId && { profile: { userId: who.playerUserId } }) },
-    select: { id: true, status: true },
+    select: { id: true, status: true, recruiterId: true, profile: { select: { userId: true } } },
   });
   if (!existing) throw AppError.notFound("INVITE_NOT_FOUND", "Invitation not found");
+  if (to === "ACCEPTED" && await isBlocked(existing.recruiterId, existing.profile.userId)) {
+    throw AppError.forbidden("INVITE_UNAVAILABLE", "This invitation is unavailable");
+  }
   if (existing.status !== from) throw AppError.conflict("INVITE_NOT_PENDING", `This invitation is already ${existing.status.toLowerCase()}`);
   const { count } = await prisma.invite.updateMany({ where: { id, status: from }, data: { status: to, respondedAt: new Date() } });
   if (count === 0) throw AppError.conflict("INVITE_NOT_PENDING", "This invitation was just answered");
@@ -113,13 +119,13 @@ async function transition(id: string, who: { recruiterId?: string; playerUserId?
 
 export async function acceptInvite(userId: string, id: string) {
   const row = await transition(id, { playerUserId: userId }, "PENDING", "ACCEPTED");
-  notify({ userIds: [row.recruiterId], type: "INVITE_ACCEPTED", data: { inviteId: id, profileId: row.profile.id }, params: { actor: row.profile.user.name, ...display(row.request, await sportOf(row, row.request)) } });
+  notify({ userIds: [row.recruiterId], senderId: userId, type: "INVITE_ACCEPTED", data: { inviteId: id, profileId: row.profile.id }, params: { actor: row.profile.user.name, ...display(row.request, await sportOf(row, row.request)) } });
   return present(row, "player");
 }
 
 export async function declineInvite(userId: string, id: string) {
   const row = await transition(id, { playerUserId: userId }, "PENDING", "DECLINED");
-  notify({ userIds: [row.recruiterId], type: "INVITE_DECLINED", data: { inviteId: id }, params: { actor: row.profile.user.name } });
+  notify({ userIds: [row.recruiterId], senderId: userId, type: "INVITE_DECLINED", data: { inviteId: id }, params: { actor: row.profile.user.name } });
   return present(row, "player");
 }
 

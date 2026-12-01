@@ -4,6 +4,7 @@ import { AppError } from "../../lib/errors.js";
 import { cursorArgs, toPage } from "../../lib/pagination.js";
 import { prisma } from "../../lib/prisma.js";
 import { haveAcceptedRelation } from "../contact/relation.js";
+import { controlsForPair, isBlocked, setContactControl } from "../contact/contact-controls.service.js";
 import { notify } from "../notifications/notifier.js";
 import { MAX_NEW_CONVERSATIONS_PER_DAY, type conversationsQuery, type messagesQuery, type openBody } from "./chat.schema.js";
 
@@ -18,9 +19,11 @@ const personSelect = {
 const include = { recruiter: { select: personSelect }, player: { select: personSelect } } satisfies Prisma.ConversationInclude;
 type Row = Prisma.ConversationGetPayload<{ include: typeof include }>;
 
-function present(c: Row, viewerId: string) {
+async function present(c: Row, viewerId: string) {
   const mine = c.recruiterId === viewerId ? "recruiter" : "player";
   const other = mine === "recruiter" ? c.player : c.recruiter;
+  const controls = await controlsForPair(viewerId, other.id);
+  const own = controls.find((row) => row.userId === viewerId);
   return {
     id: c.id,
     other: {
@@ -35,7 +38,9 @@ function present(c: Row, viewerId: string) {
     lastMessageAt: c.lastMessageAt.toISOString(),
     lastMessagePreview: c.lastMessagePreview,
     unread: mine === "recruiter" ? c.recruiterUnread : c.playerUnread,
-    blockedByMe: mine === "player" && c.blockedAt !== null,
+    blockedByMe: own?.blocked ?? false,
+    mutedByMe: own?.muted ?? false,
+    canSend: other.status === "ACTIVE" && !controls.some((row) => row.blocked),
   };
 }
 
@@ -76,10 +81,12 @@ export async function open(userId: string, role: "PLAYER" | "RECRUITER", input: 
 
   const existing = await prisma.conversation.findUnique({ where: { recruiterId_playerId: { recruiterId, playerId } }, include });
   if (existing) {
-    if (existing.blockedAt && role === "RECRUITER") throw unavailable();
-    return present(existing, userId);
+    const view = await present(existing, userId);
+    if (!view.canSend && !view.blockedByMe) throw unavailable();
+    return view;
   }
 
+  if (await isBlocked(recruiterId, playerId)) throw unavailable();
   if (needsRelation && !(await haveAcceptedRelation(recruiterId, playerId))) throw unavailable();
   if (role === "RECRUITER") {
     const today = await prisma.conversation.count({ where: { recruiterId, createdAt: { gte: new Date(Date.now() - DAY_MS) } } });
@@ -89,18 +96,24 @@ export async function open(userId: string, role: "PLAYER" | "RECRUITER", input: 
   return present(created, userId);
 }
 
+export async function get(userId: string, id: string) {
+  return present(await loadMine(userId, id), userId);
+}
+
 export async function list(userId: string, q: z.infer<typeof conversationsQuery>) {
+  const blockedBy = await prisma.contactControl.findMany({ where: { targetUserId: userId, blocked: true }, select: { userId: true } });
+  const blockedIds = blockedBy.map((row) => row.userId);
   const rows = await prisma.conversation.findMany({
     where: {
       // People who've been suspended or deleted drop out; a player's blocked conversations stay visible to them.
-      OR: [{ recruiterId: userId, player: { status: "ACTIVE" }, blockedAt: null }, { playerId: userId, recruiter: { status: "ACTIVE" } }],
+      OR: [{ recruiterId: userId, player: { status: "ACTIVE" }, playerId: { notIn: blockedIds } }, { playerId: userId, recruiter: { status: "ACTIVE" }, recruiterId: { notIn: blockedIds } }],
     },
     include,
     orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
     ...cursorArgs(q.cursor, q.limit),
   });
   const { items, nextCursor } = toPage(rows, q.limit);
-  return { items: items.map((c) => present(c, userId)), nextCursor };
+  return { items: await Promise.all(items.map((c) => present(c, userId))), nextCursor };
 }
 
 const toMessage = (m: { id: string; senderId: string; body: string; createdAt: Date }, viewerId: string) => ({ id: m.id, mine: m.senderId === viewerId, body: m.body, createdAt: m.createdAt.toISOString() });
@@ -133,9 +146,9 @@ export async function send(userId: string, id: string, text: string) {
   const asRecruiter = c.recruiterId === userId;
   const other = asRecruiter ? c.player : c.recruiter;
   if (other.status !== "ACTIVE") throw unavailable();
-  if (asRecruiter && c.blockedAt) throw unavailable(); // a blocked recruiter isn't told why
 
   const { message, recipientUnread } = await prisma.$transaction(async (tx) => {
+    if ((await controlsForPair(userId, other.id, tx)).some((row) => row.blocked)) throw unavailable();
     const message = await tx.message.create({ data: { conversationId: id, senderId: userId, body: text } });
     const updated = await tx.conversation.update({
       where: { id },
@@ -148,7 +161,7 @@ export async function send(userId: string, id: string, text: string) {
   // One push when the thread goes from "all read" to "has unread", not one per message.
   if (recipientUnread === 1) {
     const me = asRecruiter ? c.recruiter : c.player;
-    notify({ userIds: [other.id], type: "NEW_MESSAGE", data: { conversationId: id }, params: { actor: me.recruiterProfile?.organization ?? me.name, text: text.slice(0, 120) } });
+    notify({ userIds: [other.id], senderId: userId, type: "NEW_MESSAGE", data: { conversationId: id }, params: { actor: me.recruiterProfile?.organization ?? me.name, text: text.slice(0, 120) } });
   }
   return toMessage(message, userId);
 }
@@ -159,10 +172,10 @@ export async function markRead(userId: string, id: string) {
   return { unread: 0 };
 }
 
-export async function setBlocked(userId: string, id: string, blocked: boolean) {
+export async function setControls(userId: string, id: string, patch: { blocked?: boolean; muted?: boolean }) {
   const c = await loadMine(userId, id);
-  if (c.playerId !== userId) throw AppError.forbidden();
-  return present(await prisma.conversation.update({ where: { id: c.id }, data: { blockedAt: blocked ? new Date() : null }, include }), userId);
+  await setContactControl(userId, c.playerId === userId ? c.recruiterId : c.playerId, patch);
+  return present(c, userId);
 }
 
 // ── moderation: only reachable by an admin handling a report, and always audit-logged ──

@@ -47,6 +47,21 @@ describe("creating a team", () => {
   });
 });
 
+describe("finding a registered opponent", () => {
+  it("searches by sport and name, excludes the organiser's team and doesn't send join codes", async () => {
+    const captain = await playerUser(w, "organiser@example.com");
+    const other = await playerUser(w, "opponent@example.com");
+    const own = await mk(captain.auth, { name: "United One" });
+    const opponent = await mk(other.auth, { name: "United Two" });
+    await mk(other.auth, { name: "United Cricket", sportId: w.cricket.id });
+    const found = await call("get", `/teams/search?name=united&sportId=${w.football.id}&excludeId=${own.id}`, captain.auth);
+    expect(found.status).toBe(200);
+    expect(found.body.data).toEqual([{
+      id: opponent.id, name: "United Two", district: { id: w.patuakhali.id, nameEn: w.patuakhali.nameEn, nameBn: w.patuakhali.nameBn },
+    }]);
+  });
+});
+
 describe("joining with the code", () => {
   it("a player joins by code, the captain is told, and the team lists them", async () => {
     const cap = await playerUser(w, "cap@example.com");

@@ -4,6 +4,7 @@ import { logger } from "../../lib/logger.js";
 import { prisma } from "../../lib/prisma.js";
 import { clock } from "../../lib/clock.js";
 import { DEFAULT_PREFS, decide, type Prefs } from "./preferences.js";
+import { filterContactRecipients } from "../contact/contact-controls.service.js";
 import { enqueue, processDue, type NewJob } from "./queue.js";
 
 // ── background execution ──
@@ -24,6 +25,7 @@ export async function flushBackground() {
 
 export interface NotifyInput {
   userIds: string[];
+  senderId?: string;
   type: NotificationType;
   /** Deep-link payload stored on the inbox row and sent as the FCM data payload (strings only). */
   data: Record<string, string>;
@@ -94,7 +96,8 @@ async function dispatch(users: Array<Recipient & { prefs: Prefs }>, input: Notif
 }
 
 async function deliver(input: NotifyInput) {
-  const users = await loadRecipients(input.userIds);
+  const userIds = input.senderId ? await filterContactRecipients(input.userIds, input.senderId) : input.userIds;
+  const users = await loadRecipients(userIds);
   if (users.length === 0) return;
   if (input.inbox !== false) {
     const createdAt = clock.now();

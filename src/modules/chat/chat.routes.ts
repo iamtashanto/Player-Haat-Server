@@ -31,6 +31,7 @@ chatRoutes.get("/", readLimiter, validate({ query: s.conversationsQuery }), asyn
   const { items, nextCursor } = await svc.list(me(req).userId, query);
   ok(res, items, { nextCursor, limit: query.limit });
 });
+chatRoutes.get("/:id", readLimiter, validate({ params: s.conversationParams }), async (req, res) => ok(res, await svc.get(me(req).userId, idOf(req))));
 chatRoutes.get("/:id/messages", readLimiter, validate({ params: s.conversationParams, query: s.messagesQuery }), async (req, res) => {
   const { params, query } = valid<unknown, B<typeof s.conversationParams>, B<typeof s.messagesQuery>>(req);
   ok(res, await svc.messages(me(req).userId, params.id, query));
@@ -39,5 +40,8 @@ chatRoutes.post("/:id/messages", sendLimiter, validate({ params: s.conversationP
   created(res, await svc.send(me(req).userId, idOf(req), valid<B<typeof s.sendBody>>(req).body.body));
 });
 chatRoutes.post("/:id/read", readLimiter, validate({ params: s.conversationParams }), async (req, res) => ok(res, await svc.markRead(me(req).userId, idOf(req))));
-chatRoutes.post("/:id/block", requireRole("PLAYER"), validate({ params: s.conversationParams }), async (req, res) => ok(res, await svc.setBlocked(me(req).userId, idOf(req), true)));
-chatRoutes.post("/:id/unblock", requireRole("PLAYER"), validate({ params: s.conversationParams }), async (req, res) => ok(res, await svc.setBlocked(me(req).userId, idOf(req), false)));
+chatRoutes.post("/:id/block", requireRole("PLAYER"), validate({ params: s.conversationParams }), async (req, res) => ok(res, await svc.setControls(me(req).userId, idOf(req), { blocked: true })));
+chatRoutes.post("/:id/unblock", requireRole("PLAYER"), validate({ params: s.conversationParams }), async (req, res) => ok(res, await svc.setControls(me(req).userId, idOf(req), { blocked: false })));
+
+chatRoutes.patch("/:id/controls", sendLimiter, validate({ params: s.conversationParams, body: s.controlsBody }), async (req, res) =>
+  ok(res, await svc.setControls(me(req).userId, idOf(req), valid<B<typeof s.controlsBody>>(req).body)));

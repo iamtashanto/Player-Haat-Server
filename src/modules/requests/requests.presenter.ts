@@ -9,6 +9,7 @@ export const requestInclude = {
   upazila: { select: { id: true, nameBn: true, nameEn: true, lat: true, lng: true } },
   union: locationInclude.union,
   team: { select: { id: true, name: true, logoUrl: true } },
+  opponentTeam: { select: { id: true, name: true, logoUrl: true } },
   series: { select: { id: true, title: true } },
   result: { select: { ourScore: true, theirScore: true, opponentName: true, summary: true, updatedAt: true, opponentConfirmedAt: true, opponentTeam: { select: { id: true, name: true, captainId: true } } } },
   createdBy: { select: { name: true, avatarUrl: true, captainAvgRating: true, captainRatingCount: true, recruiterProfile: { select: { id: true, verifiedBadge: true, logoUrl: true, logoPublicId: true } } } },
@@ -20,6 +21,10 @@ export type RequestRow = Prisma.PlayerRequestGetPayload<{ include: typeof reques
 function centre(r: { upazila: { lat: number | null; lng: number | null }; district: { lat: number | null; lng: number | null } }) {
   const c = r.upazila.lat != null && r.upazila.lng != null ? r.upazila : r.district;
   return c.lat != null && c.lng != null ? { lat: c.lat, lng: c.lng } : null;
+}
+
+export function groundFeeShare(r: { groundFee: number | null; feeMode: string; playersNeeded: number }) {
+  return r.groundFee == null ? null : r.feeMode === "PER_PLAYER" ? r.groundFee : Math.ceil(r.groundFee / Math.max(1, r.playersNeeded));
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -62,6 +67,7 @@ export function toRequest(r: RequestRow, ctx: ViewerContext) {
     boostedUntil: r.boostedUntil && r.boostedUntil.getTime() > Date.now() ? r.boostedUntil.toISOString() : null,
     interested: ctx.interest?.get(r.id) ?? { count: 0, preview: [] },
     team: r.team,
+    opponentTeam: r.opponentTeam,
     captain: {
       name: r.createdBy.name,
       avatarUrl: r.createdBy.avatarUrl,
@@ -78,7 +84,7 @@ export function toRequest(r: RequestRow, ctx: ViewerContext) {
           return {
             mode: r.feeMode,
             total: r.feeMode === "PER_PLAYER" ? r.groundFee * r.playersNeeded : r.groundFee,
-            share: r.feeMode === "PER_PLAYER" ? r.groundFee : Math.ceil(r.groundFee / Math.max(1, r.playersNeeded)),
+            share: groundFeeShare(r)!,
             payTo: sees ? r.feePayTo : null,
             ...(isOwner && { paidCount: ctx.paidCounts?.get(r.id) ?? 0 }),
             ...(!isOwner && mine?.status === "ACCEPTED" && { iPaid: mine.feePaid ?? false }),

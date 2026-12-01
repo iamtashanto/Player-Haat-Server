@@ -24,22 +24,22 @@ const base = (a: { id: string; status: string; proposedRate: number | null; mess
 });
 
 /** The poster's view of an applicant. The player's phone appears only after they've been accepted. */
-export function toApplicant(a: ApplicantRow, extras?: CardExtras) {
+export function toApplicant(a: ApplicantRow, extras?: CardExtras, blocked = false) {
   const profile = a.player.playerProfile;
   return {
     ...base(a),
     player: profile ? { ...toPlayerCard(profile, [], false, extras), id: profile.id } : null,
     attendance: a.attendance,
-    ...(a.status === "ACCEPTED" && { contact: { phone: a.player.phone } }),
+    ...(a.status === "ACCEPTED" && !blocked && { contact: { phone: a.player.phone } }),
   };
 }
 
 /** The player's view of their own application. The poster's phone appears only once accepted. */
-export function toMyApplication(a: MyApplicationRow) {
+export function toMyApplication(a: MyApplicationRow, blocked = false) {
   const { phone, ...creator } = a.request.createdBy;
   return {
     ...base(a),
     request: toRequest({ ...a.request, createdBy: creator }, { viewerId: a.playerId, myApplications: new Map([[a.requestId, { id: a.id, status: a.status as "ACCEPTED", feePaid: !!a.feePaidAt }]]) }),
-    ...(a.status === "ACCEPTED" && { contact: { phone } }),
+    ...(a.status === "ACCEPTED" && !blocked && { contact: { phone } }),
   };
 }
