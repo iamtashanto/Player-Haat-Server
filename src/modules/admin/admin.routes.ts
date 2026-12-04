@@ -14,6 +14,10 @@ import * as adminAuth from "./admin-auth.service.js";
 import { clearRefreshCookie, parseCookie, setRefreshCookie } from "./admin-auth.cookie.js";
 import * as s from "./admin.schema.js";
 import * as svc from "./admin.service.js";
+import { cachedReport } from "../../lib/cached-report.js";
+import { trafficReport } from "./traffic.service.js";
+
+const cachedStats = cachedReport(svc.stats, 30_000);
 
 type B<T extends z.ZodType> = z.infer<T>;
 const adminId = (req: Parameters<typeof authUser>[0]) => authUser(req).userId;
@@ -70,7 +74,17 @@ adminRoutes.put("/me/password", validate({ body: s.changePasswordBody }), async 
 });
 adminRoutes.get("/stats", async (req, res) => {
   const days = Number(req.query.days);
-  ok(res, await svc.stats(days === 7 || days === 90 ? days : 30));
+  ok(res, await cachedStats(days === 7 || days === 90 ? days : 30));
+});
+
+adminRoutes.get("/traffic", async (req, res) => {
+  const days = Number(req.query.days);
+  res.set("Cache-Control", "private, no-store");
+  try {
+    ok(res, await trafficReport(days === 7 || days === 90 ? days : 30));
+  } catch {
+    throw new AppError("TRAFFIC_UNAVAILABLE", 502, "Google Analytics reporting is temporarily unavailable.");
+  }
 });
 
 // ───────────────────────── Users ─────────────────────────
