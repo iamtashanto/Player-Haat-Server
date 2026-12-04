@@ -267,10 +267,10 @@ Every error response has this shape — the app should translate `error.code`, n
 
 | Code | HTTP | Developer message | Raised in |
 |---|---|---|---|
-| `PAYMENT_METHOD_UNAVAILABLE` | 503 | That payment method isn't available right now | `modules/billing/billing.service.ts` |
+| `PAYMENT_METHOD_UNAVAILABLE` | 503 | That payment method isn't available right now | `modules/billing/billing.service.ts`, `modules/billing/superchat.ts` |
 | `PAYMENT_NOT_FOUND` | 404 | Payment not found | `modules/billing/billing.admin.ts`, `modules/billing/billing.service.ts` |
-| `PAYMENT_NOT_REVIEWABLE` | 409 | This payment is… | `modules/billing/billing.admin.ts` |
-| `PAYMENT_NOT_SUBMITTABLE` | 409 | This payment is already… | `modules/billing/billing.service.ts` |
+| `PAYMENT_NOT_REVIEWABLE` | 409 | This payment is… | `modules/billing/billing.admin.ts`, `modules/billing/superchat-reconciliation.ts` |
+| `PAYMENT_NOT_SUBMITTABLE` | 409 | Checkout key already belongs to another order | `modules/billing/billing.service.ts` |
 | `PAYMENT_TOO_MANY_OPEN` | 409 | Finish or wait for your open payments first | `modules/billing/billing.service.ts` |
 | `PAYMENT_TRX_USED` | 409 | That transaction id has already been used | `modules/billing/billing.service.ts` |
 

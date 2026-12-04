@@ -82,10 +82,10 @@ export class TashantoMediaStorage implements StorageProvider {
   }
 
   /** The service deletes by its own id, so look the file up by folder first. A missing file is not an error. */
-  async deleteImage(publicId: string): Promise<void> {
-    const found = await this.find(publicId);
-    if (!found) return;
-    const res = await this.call(`/files/${encodeURIComponent(found.id)}`, { method: "DELETE" });
+  async deleteImage(publicId: string, knownId?: string | null): Promise<void> {
+    const mediaId = knownId ?? (await this.find(publicId))?.id;
+    if (!mediaId) return;
+    const res = await this.call(`/files/${encodeURIComponent(mediaId)}`, { method: "DELETE" });
     if (res.status !== 200 && res.status !== 404) {
       logger.error({ status: res.status }, "media delete failed");
       throw new AppError("STORAGE_UPLOAD_FAILED", 502, "Image delete failed");
@@ -102,10 +102,14 @@ export class TashantoMediaStorage implements StorageProvider {
     const idx = path.lastIndexOf("/");
     const dir = path.slice(0, idx);
     const folder = dir.startsWith(PROJECT) ? dir.slice(PROJECT.length) : dir;
-    const res = await this.call(`/files?folder=${encodeURIComponent(folder)}&limit=100`, { method: "GET" });
-    if (res.status !== 200) return null;
-    const body = (await res.json()) as { files?: MediaFile[] };
-    return body.files?.find((f) => f.path === path) ?? null;
+    for (let offset = 0; ; offset += 100) {
+      const res = await this.call(`/files?folder=${encodeURIComponent(folder)}&limit=100${offset ? `&offset=${offset}` : ""}`, { method: "GET" });
+      if (res.status !== 200) throw new AppError("STORAGE_UPLOAD_FAILED", 502, "Image lookup failed");
+      const { files } = (await res.json()) as { files: MediaFile[] };
+      const found = files.find((f) => f.path === path);
+      if (found) return found;
+      if (files.length < 100) return null;
+    }
   }
 
   async putText(text: string, opts: { folder: string; name: string }) {

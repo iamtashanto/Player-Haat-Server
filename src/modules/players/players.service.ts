@@ -35,7 +35,8 @@ export async function createProfile(userId: string, input: z.infer<typeof create
         upazilaId: input.upazilaId,
         unionId: input.unionId ?? null,
         isVisible: input.isVisible ?? true,
-        ...(input.contactVisibility && { contactVisibility: input.contactVisibility }),
+        // Older clients sent ON_TAP without an explicit choice. The setting can be changed after creation.
+        contactVisibility: "AFTER_ACCEPT",
       },
       include: profileInclude,
     });

@@ -88,6 +88,11 @@ const schema = z
     // 32+ random chars used to encrypt admin TOTP secrets at rest. Falls back to a key derived from JWT_ACCESS_SECRET.
     ADMIN_TOTP_KEY: optionalString,
 
+    SUPERCHAT_API_KEY: optionalString,
+    SUPERCHAT_WEBHOOK_SECRET: optionalString,
+    SUPERCHAT_RETURN_ORIGIN: z.url().default("https://playerhaat.com"),
+    SUPERCHAT_ALLOW_LIVE: bool.default(false),
+
     PAYMENT_BKASH_NUMBER: optionalString,
     PAYMENT_NAGAD_NUMBER: optionalString,
     PAYMENT_ROCKET_NUMBER: optionalString,

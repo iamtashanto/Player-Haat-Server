@@ -119,6 +119,13 @@ async function assertPositionsFor(sportId: number, positions: string[]) {
 // ───────────────────────── create ─────────────────────────
 
 export async function createRequest(userId: string, input: z.infer<typeof createRequestBody>, extra: { seriesId?: string; seriesAsOf?: Date; seriesUpdatedAt?: Date } = {}) {
+  const retry = () => input.publishKey ? prisma.playerRequest.findUnique({
+    where: { createdById_publishKey: { createdById: userId, publishKey: input.publishKey } },
+    include: requestInclude,
+  }) : null;
+  const existing = await retry();
+  if (existing) return presentOne(userId, existing);
+
   const sport = await prisma.sport.findFirst({ where: { id: input.sportId, isActive: true }, select: { id: true } });
   if (!sport) throw AppError.invalid("sportId", "Unknown or inactive sport");
 
@@ -147,12 +154,15 @@ export async function createRequest(userId: string, input: z.infer<typeof create
     where: { createdById: userId, status: { in: ["OPEN", "FILLED"] }, matchAt: { gt: new Date() } },
   });
   if (open >= MAX_OPEN_REQUESTS) {
+    const result = await retry();
+    if (result) return presentOne(userId, result);
     throw AppError.conflict("REQUEST_LIMIT", `You can have at most ${MAX_OPEN_REQUESTS} active upcoming requests`);
   }
 
   const insert = (db: Prisma.TransactionClient): Promise<RequestRow> => db.playerRequest.create({
     data: {
       createdById: userId,
+      publishKey: input.publishKey,
       teamId: input.teamId ?? null,
       tournamentId: input.tournamentId ?? null,
       sportId: input.sportId,
@@ -181,7 +191,7 @@ export async function createRequest(userId: string, input: z.infer<typeof create
     include: requestInclude,
   });
   const seriesId = extra.seriesId;
-  const created = seriesId ? await prisma.$transaction(async (tx) => {
+  const create = () => seriesId ? prisma.$transaction(async (tx) => {
     const [series] = await tx.$queryRaw<{ isActive: boolean; updatedAt: Date }[]>`SELECT "isActive", "updatedAt" FROM "GameSeries" WHERE id = ${seriesId} FOR UPDATE`;
     if (!series?.isActive || (extra.seriesUpdatedAt && series.updatedAt.getTime() !== extra.seriesUpdatedAt.getTime()) || await tx.playerRequest.count({
       where: { seriesId, OR: [{ matchAt }, { status: { in: ["OPEN", "FILLED"] }, matchAt: { gt: extra.seriesAsOf ?? new Date() } }] },
@@ -189,7 +199,16 @@ export async function createRequest(userId: string, input: z.infer<typeof create
       throw AppError.conflict("SERIES_GAME_ALREADY_HANDLED", "This weekly game has already been handled");
     }
     return insert(tx);
-  }) : input.tournamentId ? await createTournamentOpening(input.tournamentId) : await insert(prisma);
+  }) : input.tournamentId ? createTournamentOpening(input.tournamentId) : insert(prisma);
+
+  let created;
+  try {
+    created = await create();
+  } catch (err) {
+    const result = await retry();
+    if (result) return presentOne(userId, result);
+    throw err;
+  }
 
   announceNewRequest(created.id);
   return presentOne(userId, created);
@@ -232,7 +251,7 @@ export async function mapGames(q: z.infer<typeof mapQuery>, viewerId?: string) {
       ...(q.kind && { kind: q.kind }),
       ...(q.unionId !== undefined && { unionId: q.unionId }),
       ...(q.isPaid !== undefined && { isPaid: q.isPaid }),
-      ...groundFeeFilter(q.hasGroundFee),
+      AND: [groundFeeFilter(q.hasGroundFee), { OR: [{ tournamentId: null }, { tournament: recruitingTournament }] }],
       ...(q.excludeMine && viewerId && { createdById: { not: viewerId } }),
       ...(q.position && q.sportId !== undefined && { OR: [{ positionsNeeded: { has: q.position } }, { positionsNeeded: { isEmpty: true } }] }),
       ...(q.turf !== undefined && { isTurf: q.turf }),

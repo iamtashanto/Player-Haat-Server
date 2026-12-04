@@ -13,6 +13,7 @@ const say = (a: Auth, id: string, body: string) => call("post", `/conversations/
 
 async function setup() {
   const player = await playerUser(w, "player@example.com", [{ sportId: w.football.id }]);
+  await prisma.playerProfile.update({ where: { id: player.profileId }, data: { contactVisibility: "ON_TAP" } });
   const rec = await recruiterUser(w);
   const conv = (await open(rec.auth, { profileId: player.profileId })).body.data as { id: string };
   return { player, rec, id: conv.id };
@@ -21,6 +22,7 @@ async function setup() {
 describe("starting a conversation", () => {
   it("a recruiter can write to a player who shows their number on tap", async () => {
     const player = await playerUser(w, "p@example.com");
+    await prisma.playerProfile.update({ where: { id: player.profileId }, data: { contactVisibility: "ON_TAP" } });
     const rec = await recruiterUser(w);
     const res = await open(rec.auth, { profileId: player.profileId });
     expect(res.status).toBe(200);
@@ -63,6 +65,7 @@ describe("starting a conversation", () => {
   it("caps how many new conversations a recruiter starts per day", async () => {
     const rec = await recruiterUser(w);
     const target = await playerUser(w, "target@example.com");
+    await prisma.playerProfile.update({ where: { id: target.profileId }, data: { contactVisibility: "ON_TAP" } });
     const many = [];
     for (let i = 0; i < 30; i++) many.push((await playerUser(w, `m${i}@example.com`)).user.id);
     await prisma.conversation.createMany({ data: many.map((playerId) => ({ recruiterId: rec.user.id, playerId })) });

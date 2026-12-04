@@ -1,3 +1,4 @@
+import { anonymizeAccount, finishAccountDeletion } from "../auth/account.service.js";
 import type { AdminActionType, Prisma, ReportStatus, UserRole } from "@prisma/client";
 import type { z } from "zod";
 import { AppError } from "../../lib/errors.js";
@@ -345,14 +346,12 @@ export async function deleteUser(adminId: string, id: string, reason: string) {
   const target = await loadTargetUser(adminId, id);
   if (target.status === "DELETED") throw AppError.conflict("USER_ALREADY_DELETED", "Account already deleted");
 
-  const effects = await prisma.$transaction(async (tx) => {
-    await tx.user.update({ where: { id }, data: { status: "DELETED", deletedAt: new Date() } });
-    await revokeAllForUser(id, tx);
-    const effects = await retireParticipation(tx, id);
+  const result = await prisma.$transaction(async (tx) => {
+    const deletion = await anonymizeAccount(tx, id);
     await audit(tx, adminId, "USER_SUSPEND", "USER", id, reason, { action: "SOFT_DELETE" });
-    return effects;
+    return deletion;
   });
-  for (const e of effects) notify(e);
+  await finishAccountDeletion(result);
   return { success: true, message: "User account soft deleted" };
 }
 

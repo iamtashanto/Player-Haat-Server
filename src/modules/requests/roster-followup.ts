@@ -31,11 +31,11 @@ export async function confirmAttendance(userId: string, id: string, seen: z.infe
   });
 }
 
-export async function previousPlayers(userId: string, id: string, query: z.infer<typeof pageQuery>) {
+export async function previousPlayers(userId: string, id: string, query: z.infer<typeof pageQuery>, replacements = false) {
   const match = await prisma.playerRequest.findUnique({
     where: { id },
     select: {
-      createdById: true, sportId: true, kind: true, status: true, isHidden: true, matchAt: true, positionsNeeded: true,
+      createdById: true, sportId: true, districtId: true, kind: true, status: true, isHidden: true, matchAt: true, positionsNeeded: true,
       tournament: { select: { status: true, hiddenByAdmin: true, createdBy: { select: { status: true } } } },
     },
   });
@@ -49,6 +49,15 @@ export async function previousPlayers(userId: string, id: string, query: z.infer
   const rows = await prisma.playerProfile.findMany({
     where: {
       isVisible: true, hiddenByAdminAt: null,
+      ...(replacements && {
+        districtId: match.districtId,
+        OR: [
+          { availability: { some: { sportId: match.sportId, startsAt: { lte: match.matchAt }, endsAt: { gt: match.matchAt } } } },
+          { sports: { some: { sportId: match.sportId, isVisible: true, hiddenByAdminAt: null,
+            availabilityWindows: { some: { startsAt: { lte: match.matchAt }, endsAt: { gt: match.matchAt } } },
+          } } },
+        ],
+      }),
       sports: { some: {
         sportId: match.sportId, isVisible: true, hiddenByAdminAt: null,
         positions: match.positionsNeeded.length ? { hasSome: match.positionsNeeded } : { isEmpty: false },
@@ -59,11 +68,11 @@ export async function previousPlayers(userId: string, id: string, query: z.infer
         contactControls: { none: { targetUserId: userId, blocked: true } },
         controlledBy: { none: { userId, blocked: true } },
         applications: {
-          some: { attendance: "ATTENDED", status: "ACCEPTED", request: {
+          ...(!replacements && { some: { attendance: "ATTENDED", status: "ACCEPTED", request: {
             createdById: userId, sportId: match.sportId, kind: "MATCH", isHidden: false,
             status: { not: "CANCELLED" }, matchAt: { lt: now },
-          } },
-          none: { requestId: id, status: "ACCEPTED" },
+          } } }),
+          none: { requestId: id, status: { in: ["ACCEPTED", ...(replacements ? ["PENDING", "WAITLISTED"] as const : [])] } },
         },
       },
     },

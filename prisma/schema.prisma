@@ -68,6 +68,7 @@ enum CreditReason {
 }
 
 enum PaymentMethod {
+  SUPERCHAT
   BKASH
   NAGAD
   ROCKET
@@ -571,7 +572,7 @@ model PlayerProfile {
   verifiedBadge     Boolean           @default(false)
   // Set by an admin; unlike isVisible (the player's own switch) the player cannot clear it.
   hiddenByAdminAt   DateTime?
-  contactVisibility ContactVisibility @default(ON_TAP)
+  contactVisibility ContactVisibility @default(AFTER_ACCEPT)
   // Wide banner behind the avatar (about 3:1). The URL is derived from the stored path at read time.
   coverUrl          String?
   coverPublicId     String?
@@ -804,6 +805,7 @@ model TeamMember {
 // ─────────────────────────────────────────────────────────────────────────────
 
 model PlayerRequest {
+  publishKey String?
   id              String        @id @default(cuid())
   createdById     String
   teamId          String?
@@ -864,6 +866,7 @@ model PlayerRequest {
   @@index([upazilaId, status, matchAt])
   @@index([districtId, status, matchAt])
   @@index([sportId, status, matchAt])
+  @@unique([createdById, publishKey])
   @@index([createdById, createdAt(sort: Desc)])
   @@index([status, completedAt]) // rating-reminder job and rating windows
   @@index([positionsNeeded], type: Gin)
@@ -1498,6 +1501,11 @@ model Payment {
   credits      Int // copied from the pack at checkout so later price edits never change an order
   amountBdt    Int
   method       PaymentMethod
+  checkoutKey String?
+  providerId String? @unique
+  providerEnvironment String?
+  providerAttemptedAt DateTime?
+  providerRefundedAt DateTime?
   trxId        String? // the bKash / Nagad / Rocket transaction id the user paid with
   senderNumber String?
   status       PaymentStatus @default(PENDING)
@@ -1510,6 +1518,8 @@ model Payment {
   user User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   pack CreditPack @relation(fields: [packId], references: [id])
 
+  @@unique([userId, checkoutKey])
+  @@index([method, status, updatedAt])
   @@unique([method, trxId]) // a transaction id can only ever buy credits once
   @@index([status, createdAt])
   @@index([userId, createdAt(sort: Desc)])
@@ -1636,4 +1646,13 @@ model WeeklyRsvp {
 
   @@id([requestId, userId])
   @@index([userId])
+}
+
+model MediaDeletion {
+  path        String   @id
+  mediaId     String?
+  attempts    Int      @default(0)
+  nextRunAt   DateTime @default(now())
+
+  @@index([nextRunAt])
 }

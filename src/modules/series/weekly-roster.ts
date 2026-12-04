@@ -21,19 +21,19 @@ const limiter = createRateLimiter({ windowMs: minute, limit: 30 });
 const checkInLimiter = createRateLimiter({ windowMs: minute, limit: 12 });
 
 const select = {
-  id: true, seriesId: true, createdById: true, matchAt: true, status: true, isHidden: true,
+  id: true, kind: true, seriesId: true, createdById: true, matchAt: true, status: true, isHidden: true,
   checkInCode: true, checkInExpiresAt: true, createdBy: { select: { status: true } },
 } satisfies Prisma.PlayerRequestSelect;
 type Game = Prisma.PlayerRequestGetPayload<{ select: typeof select }>;
 
 async function load(db: Prisma.TransactionClient, requestId: string, userId: string) {
   const game = await db.playerRequest.findUnique({ where: { id: requestId }, select });
-  if (!game?.seriesId || (game.createdById !== userId && (game.isHidden || game.createdBy.status !== "ACTIVE"))) {
+  if (!game || game.kind !== "MATCH" || (game.createdById !== userId && (game.isHidden || game.createdBy.status !== "ACTIVE"))) {
     throw AppError.notFound("WEEKLY_GAME_NOT_FOUND", "Weekly game not found");
   }
   const owner = game.createdById === userId;
   const [member, app] = owner ? [null, null] as const : await Promise.all([
-    db.seriesMember.findUnique({ where: { seriesId_userId: { seriesId: game.seriesId, userId } }, select: { id: true } }),
+    game.seriesId ? db.seriesMember.findUnique({ where: { seriesId_userId: { seriesId: game.seriesId, userId } }, select: { id: true } }) : null,
     db.application.findFirst({ where: { requestId, playerId: userId, status: "ACCEPTED" }, select: { id: true, attendance: true } }),
   ]);
   return { game, owner, member, app };
@@ -48,7 +48,7 @@ function checkInOpen(game: Game, now: Date) {
 async function roster(userId: string, requestId: string) {
   const { game, owner, member, app } = await load(prisma, requestId, userId);
   const now = new Date();
-  const eligible = !!(member || app);
+  const eligible = !!game.seriesId && !!(member || app);
   const open = checkInOpen(game, now);
   const validCode = open && !!game.checkInExpiresAt && now < game.checkInExpiresAt;
   const where = { requestId_userId: { requestId, userId } };
@@ -61,7 +61,7 @@ async function roster(userId: string, requestId: string) {
         where: { requestId, status: "ACCEPTED", player: { status: "ACTIVE" } },
         select: { playerId: true, attendance: true, player: { select: { name: true } } },
       }),
-      prisma.seriesMember.findMany({ where: { seriesId: game.seriesId!, user: { status: "ACTIVE" } }, select: { userId: true, user: { select: { name: true } } } }),
+      game.seriesId ? prisma.seriesMember.findMany({ where: { seriesId: game.seriesId, user: { status: "ACTIVE" } }, select: { userId: true, user: { select: { name: true } } } }) : [],
     ]);
     const statuses = new Map(responses.map((row) => [row.userId, row.status]));
     const byId = new Map<string, (typeof players)[number]>();
@@ -98,7 +98,7 @@ weeklyRosterRoutes.put("/:requestId/weekly-roster/rsvp", limiter, validate({ par
   await prisma.$transaction(async (tx) => {
     await lockRequest(tx, requestId);
     const { member, app, game } = await load(tx, requestId, userId);
-    if (!member && !app) throw AppError.forbidden("WEEKLY_RSVP_UNAVAILABLE", "Join the weekly regulars or be accepted for this game first");
+    if (!game.seriesId || (!member && !app)) throw AppError.forbidden("WEEKLY_RSVP_UNAVAILABLE", "Join the weekly regulars or be accepted for this game first");
     if (!active(game) || new Date() >= game.matchAt) throw AppError.conflict("WEEKLY_RSVP_CLOSED", "RSVP is closed");
     await tx.weeklyRsvp.upsert({
       where: { requestId_userId: { requestId, userId } }, create: { requestId, userId, status }, update: { status },

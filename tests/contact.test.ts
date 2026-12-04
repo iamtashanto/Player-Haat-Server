@@ -11,14 +11,15 @@ const call = (method: "get" | "post" | "patch", path: string, a: Auth, body: obj
 const tap = (a: Auth, profileId: string) => call("post", `/players/${profileId}/contact`, a);
 const balanceOf = async (userId: string) => (await prisma.user.findUniqueOrThrow({ where: { id: userId } })).creditBalance;
 
-async function setup() {
+async function setup(tapEnabled = true) {
   const player = await playerUser(w, "player@example.com", [{ sportId: w.football.id }]);
   await withPhone(player.user.id, "+8801712345678");
+  if (tapEnabled) await call("patch", "/players/me", player.auth, { contactVisibility: "ON_TAP" });
   const rec = await recruiterUser(w);
   return { player, rec };
 }
 
-describe("tap to show a number (the default)", () => {
+describe("tap to show a number (opt-in)", () => {
   it("one tap shows it — no approval, no cost — and the player is told who looked", async () => {
     const { player, rec } = await setup();
     const res = await tap(rec.auth, player.profileId);
@@ -66,6 +67,7 @@ describe("tap to show a number (the default)", () => {
     await prisma.user.update({ where: { id: suspended.user.id }, data: { status: "SUSPENDED" } });
     expect((await tap(rec.auth, suspended.profileId)).status).toBe(404);
     const noPhone = await playerUser(w, "nophone@example.com");
+    await call("patch", "/players/me", noPhone.auth, { contactVisibility: "ON_TAP" });
     const res = await tap(rec.auth, noPhone.profileId);
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe("PLAYER_NO_PHONE");
@@ -76,6 +78,12 @@ describe("tap to show a number (the default)", () => {
 });
 
 describe("the player controls who can see their number", () => {
+  it("keeps new profiles private until there is an accepted relation", async () => {
+    const { player, rec } = await setup(false);
+    expect((await call("get", "/players/me", player.auth)).body.data.contactVisibility).toBe("AFTER_ACCEPT");
+    expect((await tap(rec.auth, player.profileId)).status).toBe(403);
+  });
+
   it("'after I accept' locks it, and an accepted invite unlocks it for free", async () => {
     const { player, rec } = await setup();
     const set = await call("patch", "/players/me", player.auth, { contactVisibility: "AFTER_ACCEPT" });
@@ -130,6 +138,7 @@ describe("pay-per-contact (switched on by the admin)", () => {
     await setPricing({ contact_free_per_day: 0, contact_credit_cost: 5 }); // prices set, but the switch is off
     for (let i = 0; i < 6; i++) {
       const p = await playerUser(w, `p${i}@example.com`);
+      await call("patch", "/players/me", p.auth, { contactVisibility: "ON_TAP" });
       await withPhone(p.user.id, `+88017000000${i}0`);
       expect((await tap(rec.auth, p.profileId)).body.data.cost).toBe(0);
     }
@@ -142,6 +151,7 @@ describe("pay-per-contact (switched on by the admin)", () => {
     const ids: string[] = [];
     for (let i = 0; i < 4; i++) {
       const p = await playerUser(w, `p${i}@example.com`);
+      await call("patch", "/players/me", p.auth, { contactVisibility: "ON_TAP" });
       await withPhone(p.user.id, `+88017000000${i}1`);
       ids.push(p.profileId);
     }

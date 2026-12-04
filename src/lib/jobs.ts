@@ -1,3 +1,5 @@
+import { runMediaDeletion } from "./storage/media-deletion.js";
+import { reconcilePendingSuperchat } from "../modules/billing/superchat-reconciliation.js";
 import { sendAttendanceReminders } from "../modules/notifications/attendance-reminders.js";
 import { runQueue } from "../modules/notifications/queue.js";
 import { sendGameReminders } from "../modules/notifications/triggers.js";
@@ -22,6 +24,8 @@ interface Job {
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const jobs: Job[] = [
+  { name: "media-deletion", everyMs: 5 * MINUTE, firstRunMs: MINUTE, run: () => runMediaDeletion() },
+  { name: "superchat-reconciliation", everyMs: 2 * MINUTE, firstRunMs: MINUTE, run: reconcilePendingSuperchat },
   { name: "push-queue", everyMs: 20_000, firstRunMs: 10_000, run: () => runQueue() },
   { name: "game-reminders", everyMs: 5 * MINUTE, firstRunMs: 45_000, run: () => sendGameReminders() },
   { name: "attendance-reminders", everyMs: 5 * MINUTE, firstRunMs: MINUTE, run: () => sendAttendanceReminders() },

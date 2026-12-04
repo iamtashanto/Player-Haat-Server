@@ -45,6 +45,11 @@ requestsRoutes.get("/:id/previous-players", feedLimiter, validate({ params: s.re
   const { items, nextCursor } = await previousPlayers(me(req), idOf(req), query);
   ok(res, items, { limit: query.limit, nextCursor });
 });
+requestsRoutes.get("/:id/replacement-players", feedLimiter, validate({ params: s.requestParams, query: pageQuery }), async (req, res) => {
+  const { query } = valid<unknown, unknown, z.infer<typeof pageQuery>>(req);
+  const { items, nextCursor } = await previousPlayers(me(req), idOf(req), query, true);
+  ok(res, items, { limit: query.limit, nextCursor });
+});
 requestsRoutes.put("/:id/attendance-confirmation", mutateLimiter, validate({ params: s.requestParams, body: s.confirmAttendanceBody }), async (req, res) => {
   ok(res, await confirmAttendance(me(req), idOf(req), valid<z.infer<typeof s.confirmAttendanceBody>>(req).body));
 });

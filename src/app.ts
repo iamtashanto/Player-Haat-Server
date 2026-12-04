@@ -12,6 +12,8 @@ import { logger } from "./lib/logger.js";
 import { buildOpenApiDocument } from "./lib/openapi.js";
 import { errorHandler } from "./middlewares/error-handler.js";
 import { notFoundHandler } from "./middlewares/not-found.js";
+import { superchatWebhook } from "./modules/billing/superchat-webhook.js";
+import { createRateLimiter, ipOnly } from "./middlewares/rate-limit.js";
 import { healthRoutes } from "./modules/health/health.routes.js";
 import { apiRouter } from "./routes.js";
 
@@ -52,6 +54,7 @@ export function createApp() {
     }),
   );
   app.use(compression());
+  app.post(`${API_PREFIX}/webhooks/superchat`, createRateLimiter({ windowMs: 60_000, limit: 120, keyGenerator: ipOnly }), express.raw({ type: "application/json", limit: BODY_LIMIT }), superchatWebhook);
   app.use(express.json({ limit: BODY_LIMIT }));
   app.use(express.urlencoded({ extended: false, limit: BODY_LIMIT }));
   app.use(hpp());

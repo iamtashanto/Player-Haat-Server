@@ -1,3 +1,4 @@
+import { runMediaDeletion } from "../src/lib/storage/media-deletion.js";
 import { beforeEach, describe, expect, it } from "vitest";
 import { fakeStorage } from "./fake-storage.js";
 import { fakeToken } from "./fake-social.js";
@@ -142,6 +143,24 @@ describe("account deletion", () => {
     expect(fakeStorage.files.size).toBe(0);
     expect(fakeStorage.deleted.sort()).toEqual(Object.values(ids).sort());
     expect(await prisma.playerProfile.findUniqueOrThrow({ where: { id: profile.id } })).toMatchObject({ coverUrl: null, coverPublicId: null });
+  });
+
+  it("keeps a failed removal queued after account deletion", async () => {
+    const { accessToken, user } = await registerUser();
+    const path = `playerhaat/test/avatars/${user.id}/retry`;
+    fakeStorage.put(path);
+    fakeStorage.failDeleteIds.add(path);
+    await prisma.user.update({ where: { id: user.id }, data: { avatarPublicId: path } });
+
+    expect((await del(accessToken, { confirm: "DELETE", password: DEFAULT_USER.password })).status).toBe(200);
+    expect(await prisma.mediaDeletion.findUnique({ where: { path } })).toMatchObject({ attempts: 1 });
+    expect(fakeStorage.files.has(path)).toBe(true);
+
+    fakeStorage.failDeleteIds.delete(path);
+    await prisma.mediaDeletion.update({ where: { path }, data: { nextRunAt: new Date(0) } });
+    await runMediaDeletion();
+    expect(fakeStorage.files.has(path)).toBe(false);
+    expect(await prisma.mediaDeletion.findUnique({ where: { path } })).toBeNull();
   });
 
   it("lets a social-only user delete without a password", async () => {

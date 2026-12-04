@@ -8,7 +8,7 @@ import { adjustCredits, grantCredits } from "./credits.service.js";
 
 // ───────── schemas ─────────
 const reason = z.string().trim().min(3).max(300);
-export const paymentsQuery = pageQuery.extend({ status: z.enum(["PENDING", "SUBMITTED", "PAID", "REJECTED", "ALL"]).default("SUBMITTED") });
+export const paymentsQuery = pageQuery.extend({ status: z.enum(["PENDING", "SUBMITTED", "PAID", "REJECTED", "REFUNDS", "ALL"]).default("SUBMITTED") });
 export const rejectBody = z.strictObject({ note: reason });
 export const grantBody = z.strictObject({ delta: z.number().int().refine((n) => n !== 0 && Math.abs(n) <= 10_000, "A non-zero amount up to 10,000"), reason });
 const packFields = {
@@ -33,12 +33,12 @@ const audit = (tx: Prisma.TransactionClient, adminId: string, action: "PAYMENT_A
 const paymentInclude = { user: { select: { id: true, name: true, email: true, phone: true } }, pack: { select: { code: true } } } satisfies Prisma.PaymentInclude;
 const toAdminPayment = (p: Prisma.PaymentGetPayload<{ include: typeof paymentInclude }>) => ({
   id: p.id, status: p.status, method: p.method, packCode: p.pack.code, credits: p.credits, amountBdt: p.amountBdt,
-  trxId: p.trxId, senderNumber: p.senderNumber, reviewNote: p.reviewNote, user: p.user, createdAt: p.createdAt.toISOString(), reviewedAt: p.reviewedAt?.toISOString() ?? null,
+  trxId: p.trxId ?? p.providerId, senderNumber: p.senderNumber, reviewNote: p.reviewNote, user: p.user, createdAt: p.createdAt.toISOString(), reviewedAt: p.reviewedAt?.toISOString() ?? null,
 });
 
 export async function listPayments(q: z.infer<typeof paymentsQuery>) {
   const rows = await prisma.payment.findMany({
-    where: q.status === "ALL" ? {} : { status: q.status },
+    where: q.status === "REFUNDS" ? { providerRefundedAt: { not: null } } : q.status === "ALL" ? {} : { status: q.status },
     include: paymentInclude,
     orderBy: q.status === "SUBMITTED" ? [{ createdAt: "asc" }, { id: "asc" }] : [{ createdAt: "desc" }, { id: "desc" }],
     ...cursorArgs(q.cursor, q.limit),

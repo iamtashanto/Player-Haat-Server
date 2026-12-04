@@ -27,7 +27,7 @@ export const updateProfileBody = z
     upazilaId: intId,
     unionId: intId.nullable(),
     isVisible: z.boolean(),
-    contactVisibility: z.enum(["ON_TAP", "AFTER_ACCEPT"]).openapi({ description: "ON_TAP (default): anyone signed in can tap to see your number. AFTER_ACCEPT: only people you've accepted." }),
+    contactVisibility: z.enum(["ON_TAP", "AFTER_ACCEPT"]).openapi({ description: "ON_TAP: eligible signed-in users can tap to see your number. AFTER_ACCEPT (default): only people you've accepted." }),
   })
   .partial()
   .refine((b) => Object.keys(b).length > 0, "Send at least one field")

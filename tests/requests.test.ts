@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { V1, api, hoursFromNow, makeApplication, makeRequest, playerUser, prisma, requestBody, resetDb, seedWorld, settle, signedIn, type World } from "./helpers.js";
 
@@ -455,4 +456,22 @@ describe("feed for me", () => {
     expect((res.body.data as { id: string }[]).map((r) => r.id).sort()).toEqual([fits.id, anyPos.id].sort());
     expect((await get(me.auth, "/requests")).body.data.length).toBe(6); // the plain feed still shows everything
   });
+});
+
+it("returns the same request when a publish key is retried", async () => {
+  const owner = await signedIn("request-retry@example.com");
+  const body = {
+    publishKey: randomUUID(),
+    sportId: w.football.id,
+    districtId: w.patuakhali.id,
+    upazilaId: w.kalapara.id,
+    matchAt: new Date(Date.now() + 3_600_000).toISOString(),
+    venueText: "Kalapara ground",
+  };
+  const publish = () => api().post(`${V1}/requests`).set(owner.auth).send(body);
+  const [first, second] = await Promise.all([publish(), publish()]);
+  expect(first.status).toBe(201);
+  expect(second.status).toBe(201);
+  expect(second.body.data.id).toBe(first.body.data.id);
+  expect(await prisma.playerRequest.count({ where: { createdById: owner.user.id } })).toBe(1);
 });

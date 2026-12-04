@@ -14,7 +14,7 @@ const submitLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, limit: 15 })
 
 /** Mounted at /billing behind the app-user guard. */
 export const billingRoutes = Router();
-billingRoutes.get("/wallet", async (req, res) => ok(res, await svc.wallet(me(req))));
+billingRoutes.get("/wallet", async (req, res) => ok(res, await svc.wallet(me(req), req.query.hosted === "true")));
 billingRoutes.get("/transactions", validate({ query: s.transactionsQuery }), async (req, res) => {
   const { query } = valid<unknown, unknown, B<typeof s.transactionsQuery>>(req);
   const { items, nextCursor } = await svc.transactions(me(req), query);
@@ -27,4 +27,4 @@ billingRoutes.post("/payments/:id/submit", submitLimiter, validate({ params: s.p
   const { params, body } = valid<B<typeof s.submitBody>, B<typeof s.paymentParams>>(req);
   ok(res, await svc.submitPayment(me(req), params.id, body));
 });
-billingRoutes.get("/payments", async (req, res) => ok(res, await svc.myPayments(me(req))));
+billingRoutes.get("/payments", async (req, res) => ok(res, await svc.myPayments(me(req), req.query.hosted === "true")));

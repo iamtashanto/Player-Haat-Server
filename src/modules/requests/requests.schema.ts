@@ -15,6 +15,7 @@ const lng = z.number().min(BD_BOX.minLng).max(BD_BOX.maxLng);
 const positions = z.array(z.string().trim().min(1).max(20)).max(6);
 
 export const createRequestBody = z.strictObject({
+  publishKey: z.uuid().optional(),
   sportId: intId,
   matchAt: z.string().datetime({ offset: true }).openapi({ example: "2026-11-05T16:00:00+06:00", description: "ISO-8601; must be in the future." }),
   venueText: z.string().trim().min(1).max(200),
@@ -224,3 +225,5 @@ registerRoute({
   summary: "Find eligible players who attended a previous match with this organiser",
   params: requestParams, query: pageQuery, response: z.array(z.record(z.string(), z.unknown())), errors: [403, 404, 409, 422],
 });
+
+registerRoute({ method: "get", path: "/requests/{id}/replacement-players", tag: T, summary: "Available nearby players who match this game (organiser only)", auth: true, params: requestParams, query: pageQuery, response: z.array(z.unknown()), errors: [403, 404, 409] });

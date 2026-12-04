@@ -1,6 +1,8 @@
 import { AppError, ErrorCode } from "../../lib/errors.js";
 import { verifyPassword } from "../../lib/password.js";
-import { deleteImagesQuietly } from "../../lib/storage/safe-delete.js";
+import { queueMediaDeletion, runMediaDeletion } from "../../lib/storage/media-deletion.js";
+import type { Prisma } from "@prisma/client";
+import { logger } from "../../lib/logger.js";
 import { prisma } from "../../lib/prisma.js";
 import { retireParticipation } from "../moderation/participation.js";
 import { notify, type NotifyInput } from "../notifications/notifier.js";
@@ -22,50 +24,54 @@ export async function deleteAccount(userId: string, input: { password?: string }
     }
   }
 
-  const now = new Date();
-  let effects: NotifyInput[] = [];
-  const orphanedMedia = await prisma.$transaction(async (tx) => {
-    await tx.user.update({
-      where: { id: userId },
-      data: {
-        status: "DELETED",
-        deletedAt: now,
-        name: "Deleted user",
-        email: null,
-        emailVerifiedAt: null,
-        phone: null,
-        phoneVerifiedAt: null,
-        passwordHash: null,
-        avatarUrl: null,
-        avatarPublicId: null,
-        birthYear: null,
-      },
-    });
+  const result = await prisma.$transaction((tx) => anonymizeAccount(tx, userId));
+  await finishAccountDeletion(result);
+}
 
-    await revokeAllForUser(userId, tx);
-    await tx.authAccount.deleteMany({ where: { userId } });
-    await tx.verificationCode.deleteMany({ where: { userId } });
-    await tx.deviceToken.deleteMany({ where: { userId } });
-    await tx.notification.deleteMany({ where: { userId } });
+export async function anonymizeAccount(tx: Prisma.TransactionClient, userId: string) {
+  await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+  const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
+  const recruiter = await tx.recruiterProfile.findUnique({ where: { userId }, select: { id: true, logoPublicId: true } });
+  const profile = await tx.playerProfile.findUnique({ where: { userId }, select: { id: true, coverPublicId: true, media: { select: { publicId: true } } } });
+  const documents = await tx.verificationFile.findMany({ where: { userId }, select: { path: true, mediaId: true } });
+  const verifications = await tx.verificationRequest.findMany({ where: { submitterId: userId }, select: { evidenceImages: true } });
+  const legacyPaths = verifications.flatMap(({ evidenceImages }) => Array.isArray(evidenceImages) ? evidenceImages.flatMap((item) =>
+    item && typeof item === "object" && !Array.isArray(item) && typeof item.publicId === "string" ? [item.publicId] : []) : []);
+  const imagePaths = [user.avatarPublicId, recruiter?.logoPublicId, profile?.coverPublicId, ...profile?.media.map((m) => m.publicId) ?? [], ...legacyPaths];
+  const assets = imagePaths.flatMap((path) => path ? [{ path }] : []).concat(documents);
+  await queueMediaDeletion(tx, assets);
 
-    // Stop the account from taking part in anything still in motion (and tell the other side).
-    effects = await retireParticipation(tx, userId);
-
-    const recruiter = await tx.recruiterProfile.findUnique({ where: { userId }, select: { id: true, logoPublicId: true } });
-    if (recruiter?.logoPublicId) await tx.recruiterProfile.update({ where: { id: recruiter.id }, data: { logoUrl: null, logoPublicId: null } });
-    const avatar = [...(user.avatarPublicId ? [user.avatarPublicId] : []), ...(recruiter?.logoPublicId ? [recruiter.logoPublicId] : [])];
-    const profile = await tx.playerProfile.findUnique({ where: { userId }, select: { id: true, coverPublicId: true } });
-    if (!profile) return avatar;
-    await tx.playerProfile.update({ where: { id: profile.id }, data: { isVisible: false, bio: null, coverUrl: null, coverPublicId: null } });
-    const media = await tx.playerMedia.findMany({ where: { profileId: profile.id, publicId: { not: null } } });
-    await tx.playerMedia.deleteMany({ where: { profileId: profile.id } });
-    return [...avatar, ...(profile.coverPublicId ? [profile.coverPublicId] : []), ...media.map((m) => m.publicId!)];
+  await tx.user.update({
+    where: { id: userId },
+    data: {
+      status: "DELETED", deletedAt: new Date(), name: "Deleted user", email: null, emailVerifiedAt: null,
+      phone: null, phoneVerifiedAt: null, passwordHash: null, avatarUrl: null, avatarPublicId: null,
+      birthYear: null, totpSecret: null, totpEnabledAt: null, totpLastStep: null, totpBackupHashes: [],
+    },
   });
 
-  // The DB is already anonymized; purge the stored images (best-effort, failures are logged).
-  await deleteImagesQuietly(orphanedMedia);
-  const docs = await prisma.verificationFile.findMany({ where: { userId }, select: { path: true } });
-  await deleteImagesQuietly(docs.map((d) => d.path));
-  await prisma.verificationFile.deleteMany({ where: { userId } });
-  for (const e of effects) notify(e);
+  await revokeAllForUser(userId, tx);
+  await tx.authAccount.deleteMany({ where: { userId } });
+  await tx.verificationCode.deleteMany({ where: { userId } });
+  await tx.deviceToken.deleteMany({ where: { userId } });
+  await tx.webPushSubscription.deleteMany({ where: { userId } });
+  await tx.notification.deleteMany({ where: { userId } });
+  await tx.verificationFile.deleteMany({ where: { userId } });
+  await tx.verificationRequest.deleteMany({ where: { submitterId: userId } });
+  if (recruiter) await tx.recruiterProfile.update({ where: { id: recruiter.id }, data: { logoUrl: null, logoPublicId: null, organization: null, bio: null, sportIds: [], verifiedBadge: false } });
+  if (profile) {
+    await tx.playerProfile.update({ where: { id: profile.id }, data: { isVisible: false, bio: null, coverUrl: null, coverPublicId: null } });
+    await tx.playerAvailability.deleteMany({ where: { profileId: profile.id } });
+    await tx.playerMedia.deleteMany({ where: { profileId: profile.id } });
+    await tx.playerSport.deleteMany({ where: { profileId: profile.id } });
+  }
+  const effects = await retireParticipation(tx, userId);
+  return { paths: assets.map((asset) => asset.path), effects };
+}
+
+export async function finishAccountDeletion(result: { paths: string[]; effects: NotifyInput[] }) {
+  for (const effect of result.effects) notify(effect);
+  await runMediaDeletion(result.paths.slice(0, 3)).catch((err: unknown) => {
+    logger.warn({ err }, "account media deletion queued for retry");
+  });
 }

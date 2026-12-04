@@ -122,3 +122,26 @@ it("lists only previous attendees in positions the next match needs and removes 
   expect((await call("post", "/invites/matches", captain.auth, { requestId: next.id, profileId: eligible.profileId, position: "ST" })).status).toBe(201);
   expect((await call("get", route, captain.auth)).body.data).toHaveLength(0);
 });
+
+it("offers available substitutes only to the organiser and supports ordinary match check-in", async () => {
+  const captain = await signedIn("captain-sub@example.com");
+  const player = await playerUser(world, "available-sub@example.com", [{ sportId: world.football.id, positions: ["GK"] }]);
+  const other = await playerUser(world, "busy-sub@example.com", [{ sportId: world.football.id, positions: ["GK"] }]);
+  const match = await makeRequest(world, captain.user.id, { matchAt: hoursFromNow(0.25) });
+  await prisma.playerAvailability.create({ data: {
+    profileId: player.profileId, sportId: world.football.id, startsAt: hoursFromNow(-1), endsAt: hoursFromNow(2),
+  } });
+  const candidates = `/requests/${match.id}/replacement-players`;
+  expect((await call("get", candidates, other.auth)).status).toBe(403);
+  expect((await call("get", candidates, captain.auth)).body.data.map((p: { id: string }) => p.id)).toEqual([player.profileId]);
+
+  await makeApplication(match.id, player.user.id, "ACCEPTED");
+  expect((await call("get", candidates, captain.auth)).body.data).toEqual([]);
+  const roster = `/requests/${match.id}/weekly-roster`;
+  const issued = await call("post", `${roster}/code`, captain.auth);
+  expect(issued.status).toBe(200);
+  expect(issued.body.data.code).toMatch(/^\d{8}$/);
+  const code = issued.body.data.code;
+  expect((await call("post", `${roster}/check-in`, other.auth, { code })).status).toBe(403);
+  expect((await call("post", `${roster}/check-in`, player.auth, { code })).body.data.attendance).toBe("ATTENDED");
+});

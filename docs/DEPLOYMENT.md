@@ -168,4 +168,18 @@ Credits are bought by mobile banking, checked by an admin — no gateway account
 3. In the dashboard, an admin compares the transaction id and amount with the account statement and approves (credits are added, once) or rejects.
 4. Nothing costs credits until an admin turns on `contact_credits_enabled` (pay-per-contact) and/or `boost_enabled` (paid boost) in app config, and sets the prices.
 
-Payment is manual only — there is no instant or test method. A real gateway (bKash tokenised checkout, SSLCommerz) would replace step 2–3 and needs merchant credentials; the credit ledger and `Payment` records are already shaped for it.
+Manual mobile-banking transfers remain available when the receiving numbers are configured. For hosted checkout, follow the Superchat setup below.
+
+### Superchat hosted credit purchases
+
+- Create a PlayerHaat application and API key in the Superchat developer dashboard. Use a separate key and webhook signing secret for each environment. Keep both in the API host's secret store.
+- Set `SUPERCHAT_API_KEY`, `SUPERCHAT_WEBHOOK_SECRET`, and `SUPERCHAT_RETURN_ORIGIN`. Register the return origin in Superchat. The wallet route is localized under `/bn/wallet` and `/en/wallet`.
+- Register `POST https://api.playerhaat.com/api/v1/webhooks/superchat` for `payment.completed` and `payment.refunded`. The API confirms completed orders and records credit grants atomically. The scheduled reconciliation job checks pending purchases when webhook delivery fails.
+- Web checkout is independent of the Flutter build. For native sandbox or other eligible distributions, set `HOSTED_CHECKOUT_ENABLED=true` in the Flutter build. Keep it off for store builds until applicable billing permissions and requirements are verified.
+- Exercise checkout on a separate database with a test key. Production requires a live key and explicit `SUPERCHAT_ALLOW_LIVE=true`. Refunds appear under **Superchat refunds** in Admin Payments. Review any credits already used and handle customer settlement for BDT refunds.
+- Set `APPLE_APP_ID_PREFIX` and `ANDROID_APP_SIGNING_SHA256` on the web host from the signed release identities. Verify both association URLs return JSON on the canonical host and exercise localized links on signed devices.
+- Store media and SMTP credentials separately for development and production. Smoke-test new credentials before revoking shared credentials.
+
+### Backup restore drill
+
+Use the direct PostgreSQL connection or set `BACKUP_DATABASE_URL` explicitly. Schedule encrypted off-site copies under the backup service account. Periodically restore the latest off-site dump into a disposable empty database, verify representative rows and migrations, then record the age of the backup and time needed to restore. Keep the drill isolated from live applications and payments.
