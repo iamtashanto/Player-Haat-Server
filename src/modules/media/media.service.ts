@@ -2,8 +2,8 @@ import { AppError } from "../../lib/errors.js";
 import { newPublicId, isOwnedBy } from "../../lib/storage/paths.js";
 import { storage, type ImageKind } from "../../lib/storage/index.js";
 import { prisma } from "../../lib/prisma.js";
-import { sniffImageType } from "../../lib/image-sniff.js";
-import { stripImageMetadata } from "../../lib/image-meta.js";
+import { prepareImage } from "../../lib/prepare-image.js";
+import { deleteImagesQuietly } from "../../lib/storage/safe-delete.js";
 
 export interface UploadedImage {
   url: string;
@@ -21,11 +21,20 @@ export async function recordAsset(image: { publicId: string; mediaId?: string; m
 
 /** Uploads into the caller's own namespace; the id is generated here, never chosen by the client. */
 export async function uploadOwnedImage(userId: string, kind: ImageKind, buffer: Buffer): Promise<UploadedImage> {
-  // Location (EXIF GPS) and other embedded metadata never reach storage.
-  const mime = sniffImageType(buffer);
-  const clean = mime ? stripImageMetadata(buffer, mime) : buffer;
-  const image = await storage.uploadImage(clean, { kind, publicId: newPublicId(kind, userId) });
-  await recordAsset(image, mime ?? "image/jpeg");
+  const prepared = await prepareImage(buffer, kind);
+  const stored = await storage.uploadImage(prepared.buffer, { kind, publicId: newPublicId(kind, userId) });
+  const image = {
+    ...stored,
+    width: stored.width ?? prepared.width,
+    height: stored.height ?? prepared.height,
+    bytes: stored.bytes ?? prepared.bytes,
+  };
+  try {
+    await recordAsset(image, prepared.mime);
+  } catch (err) {
+    await deleteImagesQuietly([image.publicId]);
+    throw err;
+  }
   return image;
 }
 

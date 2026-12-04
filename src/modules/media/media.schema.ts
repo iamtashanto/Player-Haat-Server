@@ -3,7 +3,7 @@ import { z } from "../../lib/zod.js";
 
 const binary = z.string().openapi({ type: "string", format: "binary" });
 
-export const uploadBody = z.object({ type: z.enum(["avatar", "player-photo", "player-cover", "team-logo", "recruiter-logo"]) });
+export const uploadBody = z.strictObject({ type: z.enum(["avatar", "player-photo", "player-cover", "team-logo", "recruiter-logo"]) });
 export const deleteImageBody = z.object({ publicId: z.string().min(10).max(300) });
 
 export const UploadedImageSchema = z.object({
@@ -21,13 +21,13 @@ registerRoute({
   summary: "Upload an image",
   description:
     "multipart/form-data, field `file` (jpeg/png/webp/heic, max 5 MB) + `type`. Stored under your own folder; " +
-    "`url` is the delivery URL (auto format/quality). Prefer the one-step endpoints (avatar, player photos) — " +
+    "Images are resized and stored as WebP. `url` is the delivery URL. Prefer the one-step endpoints (avatar, player photos) — " +
     "this one is for assets you will attach yourself, e.g. team logos. Uploads that aren't attached to anything are deleted after 24 hours.",
   auth: true,
   multipart: uploadBody.extend({ file: binary }),
   response: UploadedImageSchema,
   status: 201,
-  errors: [413, 415, 422, 502, 503],
+  errors: [413, 415, 422, 429, 502, 503],
 });
 registerRoute({
   method: "delete",

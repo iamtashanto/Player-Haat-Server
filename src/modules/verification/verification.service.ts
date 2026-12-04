@@ -5,9 +5,7 @@ import { cursorArgs, toPage } from "../../lib/pagination.js";
 import { prisma } from "../../lib/prisma.js";
 import { randomUUID } from "node:crypto";
 import { decryptEvidence, encryptEvidence } from "../../lib/evidence-crypto.js";
-import { stripImageMetadata } from "../../lib/image-meta.js";
-import { imageSize } from "../../lib/image-size.js";
-import { sniffImageType } from "../../lib/image-sniff.js";
+import { prepareImage } from "../../lib/prepare-image.js";
 import { storage } from "../../lib/storage/index.js";
 import { deleteImagesQuietly } from "../../lib/storage/safe-delete.js";
 import { notify } from "../notifications/notifier.js";
@@ -39,16 +37,13 @@ const withFiles = { files: { select: { id: true, mime: true, width: true, height
 
 /** Encrypts and stores one document under `verification/<userId>/`. Returns facts only; there is no URL to give. */
 export async function uploadFile(userId: string, buffer: Buffer) {
-  const mime = sniffImageType(buffer);
-  if (!mime || mime === "image/heic") throw new AppError("MEDIA_UNSUPPORTED_TYPE", 415, "Documents must be jpeg, png or webp images");
+  const image = await prepareImage(buffer, "verification-doc");
   if (!storage.putText) throw new AppError("STORAGE_NOT_CONFIGURED", 503, "Document storage isn't set up on this server");
-  const clean = stripImageMetadata(buffer, mime);
-  const size = imageSize(clean, mime);
-  const cipher = encryptEvidence(clean, userId);
+  const cipher = encryptEvidence(image.buffer, userId);
   const stored = await storage.putText(cipher, { folder: `verification/${userId}`, name: randomUUID() });
   try {
     const f = await prisma.verificationFile.create({
-      data: { userId, path: stored.path, mediaId: stored.mediaId ?? null, mime, width: size?.width ?? null, height: size?.height ?? null, size: clean.length },
+      data: { userId, path: stored.path, mediaId: stored.mediaId ?? null, mime: image.mime, width: image.width, height: image.height, size: image.bytes },
       select: { id: true, mime: true, width: true, height: true },
     });
     return f;

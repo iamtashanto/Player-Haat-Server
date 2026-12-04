@@ -28,7 +28,7 @@ recruitersRoutes.patch("/me", validate({ body: s.updateRecruiterBody }), async (
   ok(res, await svc.updateRecruiterProfile(me(req), valid<B<typeof s.updateRecruiterBody>>(req).body));
 });
 
-recruitersRoutes.put("/me/logo", uploadLimiter, imageUpload("file"), async (req, res) => ok(res, await svc.setLogo(me(req), req.image!.buffer)));
+recruitersRoutes.put("/me/logo", uploadLimiter, imageUpload(), async (req, res) => ok(res, await svc.setLogo(me(req), req.file!.buffer)));
 recruitersRoutes.delete("/me/logo", async (req, res) => ok(res, await svc.setLogo(me(req), null)));
 
 recruitersRoutes.post("/me/verification", validate({ body: vs.submitRecruiterBody }), async (req, res) => {

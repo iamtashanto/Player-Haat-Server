@@ -21,8 +21,8 @@ export function sendDocument(res: Response, doc: { bytes: Buffer; mime: string }
 export const verificationRoutes = Router();
 verificationRoutes.use(requireAuth);
 
-verificationRoutes.post("/files", uploadLimiter, imageUpload("file"), async (req, res) => {
-  created(res, await svc.uploadFile(authUser(req).userId, req.image!.buffer));
+verificationRoutes.post("/files", uploadLimiter, imageUpload(), async (req, res) => {
+  created(res, await svc.uploadFile(authUser(req).userId, req.file!.buffer));
 });
 verificationRoutes.get("/files/:fileId", validate({ params: s.fileParams }), async (req, res) => {
   sendDocument(res, await svc.ownFile(authUser(req).userId, valid<unknown, z.infer<typeof s.fileParams>>(req).params.fileId));

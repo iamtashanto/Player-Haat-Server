@@ -91,14 +91,14 @@ playersRoutes.get("/me/sports/:sportId/verification", validate({ params: vs.spor
   ok(res, await verification.latestStats(me(req), valid<unknown, B<typeof vs.sportParams>>(req).params.sportId));
 });
 
-playersRoutes.post("/me/media/photos", uploadLimiter, imageUpload("file"), async (req, res) => {
-  created(res, await media.addPhoto(me(req), req.image!.buffer));
+playersRoutes.post("/me/media/photos", uploadLimiter, imageUpload(), async (req, res) => {
+  created(res, await media.addPhoto(me(req), req.file!.buffer));
 });
 playersRoutes.post("/me/media/videos", validate({ body: s.addVideoBody }), async (req, res) => {
   created(res, await media.addVideo(me(req), valid<B<typeof s.addVideoBody>>(req).body));
 });
-playersRoutes.put("/me/media/cover", uploadLimiter, imageUpload("file"), async (req, res) => {
-  ok(res, await media.setCover(me(req), req.image!.buffer));
+playersRoutes.put("/me/media/cover", uploadLimiter, imageUpload(), async (req, res) => {
+  ok(res, await media.setCover(me(req), req.file!.buffer));
 });
 playersRoutes.delete("/me/media/cover", async (req, res) => ok(res, await media.removeCover(me(req))));
 playersRoutes.patch("/me/media/:mediaId", validate({ params: s.mediaParams, body: s.updateMediaBody }), async (req, res) => {

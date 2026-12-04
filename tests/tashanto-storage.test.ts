@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { prepareImage } from "../src/lib/prepare-image.js";
 import { PNG } from "./images.js";
 const png = () => PNG;
 
@@ -40,12 +41,15 @@ const store = () => new TashantoMediaStorage();
 
 describe("TashantoMediaStorage", () => {
   it("uploads with the bearer key, sends the folder without the project prefix, and returns the service's path as the id", async () => {
-    handler = (_q, res) => json(res, 201, file());
-    const out = await store().uploadImage(png(), { kind: "avatar", publicId: KEY });
-    expect(out.publicId).toBe(`${KEY}-x9y8z7.jpg`);
-    expect(out.url).toMatch(/\/img\/-\/playerhaat\/test\/avatars\/user1\/abc-x9y8z7\.jpg$/);
+    const prepared = await prepareImage(png(), "avatar");
+    handler = (_q, res) => json(res, 201, file({ path: `${KEY}-x9y8z7.webp`, mime: "image/webp" }));
+    const out = await store().uploadImage(prepared.buffer, { kind: "avatar", publicId: KEY });
+    expect(out.publicId).toBe(`${KEY}-x9y8z7.webp`);
+    expect(out.url).toMatch(/\/img\/-\/playerhaat\/test\/avatars\/user1\/abc-x9y8z7\.webp$/);
     expect(out).toMatchObject({ width: 512, height: 512, bytes: 1234 });
     expect(calls[0]).toMatchObject({ method: "POST", url: "/api/v1/upload", auth: "Bearer mk_test_secret" });
+    expect(calls[0]!.body).toContain('filename="abc.webp"');
+    expect(calls[0]!.body).toContain("Content-Type: image/webp");
     expect(calls[0]!.body).toContain('name="folder"');
     expect(calls[0]!.body).toContain("test/avatars/user1");
     expect(calls[0]!.body).not.toContain("playerhaat/test/avatars");

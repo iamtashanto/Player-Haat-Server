@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import sharp from "sharp";
 import { fakeStorage } from "./fake-storage.js";
 import { DEFAULT_USER, V1, api, prisma, resetDb, seedWorld, signedIn, type World } from "./helpers.js";
 import { HEIC, JPEG, NOT_AN_IMAGE, PNG, WEBP, bigImage } from "./images.js";
@@ -148,9 +149,54 @@ describe("avatar", () => {
     expect(fakeStorage.files.size).toBe(0); // nothing reached storage
   });
 
-  it("accepts a file just under the limit", async () => {
+  it("accepts a file exactly at the limit with the mobile multipart content type", async () => {
     const { auth } = await signedIn();
-    expect((await putAvatar(auth, bigImage(5 * 1024 * 1024 - 1024))).status).toBe(200);
+    expect((await putAvatar(auth, bigImage(5 * 1024 * 1024), "application/octet-stream")).status).toBe(200);
+  });
+
+  it("rejects corrupt images, mismatched MIME, malformed multipart and extra parts before storage", async () => {
+    const { auth } = await signedIn();
+    const path = `${V1}/users/me/avatar`;
+    for (const res of [
+      await putAvatar(auth, JPEG.subarray(0, 12)),
+      await api().put(path).set(auth).set("Content-Type", "multipart/form-data").send("missing boundary"),
+      await api().put(path).set(auth).attach("file", JPEG, "a.jpg").attach("file", JPEG, "b.jpg"),
+      await api().put(path).set(auth).field("unexpected", "value").attach("file", JPEG, "a.jpg"),
+      await api().put(path).set(auth).field("unexpected", "x".repeat(65)).attach("file", JPEG, "a.jpg"),
+    ]) {
+      expect(res.status).toBe(422);
+      expect(res.body.error.code).toBe("MEDIA_INVALID_UPLOAD");
+    }
+    expect((await putAvatar(auth, PNG, "image/jpeg")).status).toBe(415);
+    expect(fakeStorage.files.size).toBe(0);
+  });
+
+  it("rotates the image before resizing, strips EXIF and records the output facts", async () => {
+    const { auth, user } = await signedIn();
+    const raw = await sharp({ create: { width: 1000, height: 500, channels: 3, background: "#76b979" } })
+      .jpeg().withMetadata({ orientation: 6 }).toBuffer();
+    expect((await putAvatar(auth, raw)).status).toBe(200);
+
+    const { avatarPublicId } = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    const bytes = fakeStorage.bytes.get(avatarPublicId!)!;
+    const meta = await sharp(bytes).metadata();
+    expect(meta).toMatchObject({ format: "webp", width: 256, height: 512 });
+    expect(meta.exif).toBeUndefined();
+    expect(bytes.length).toBeLessThan(raw.length);
+    expect(await prisma.mediaAsset.findUnique({ where: { path: avatarPublicId! } })).toMatchObject({
+      mime: "image/webp", width: 256, height: 512, size: bytes.length,
+    });
+  });
+
+  it("rejects a decodable image whose pixel count is over the processing limit", async () => {
+    const { auth } = await signedIn();
+    const large = await sharp({ create: { width: 6000, height: 6000, channels: 3, background: "#ffffff" } })
+      .png().toBuffer();
+    expect(large.length).toBeLessThan(5 * 1024 * 1024);
+    const res = await putAvatar(auth, large, "image/png");
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe("MEDIA_INVALID_UPLOAD");
+    expect(fakeStorage.files.size).toBe(0);
   });
 
   it("surfaces a storage failure as 502 and leaves the avatar unchanged", async () => {

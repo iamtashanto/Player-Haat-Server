@@ -237,13 +237,13 @@ Every error response has this shape — the app should translate `error.code`, n
 
 | Code | HTTP | Developer message | Raised in |
 |---|---|---|---|
-| `MEDIA_FILE_REQUIRED` | 422 | Send an image in the "… | `middlewares/upload.ts` |
+| `MEDIA_FILE_REQUIRED` | 422 | Send an image in the file field | `middlewares/upload.ts` |
 | `MEDIA_IN_USE` | 409 | Remove the image from your profile first | `modules/media/media.service.ts` |
-| `MEDIA_INVALID_UPLOAD` | 422 | Malformed multipart upload (details in the message) | `middlewares/upload.ts` |
+| `MEDIA_INVALID_UPLOAD` | 422 | Image processing timed out | `lib/prepare-image.ts`, `middlewares/upload.ts` |
 | `MEDIA_NOT_FOUND` | 404 | Media not found | `modules/admin/admin.service.ts` |
 | `MEDIA_NOT_OWNED` | 403 | That image is not yours | `modules/media/media.service.ts`, `modules/ratings/ratings.moderation.ts` |
-| `MEDIA_TOO_LARGE` | 413 | Image must be at most… | `middlewares/upload.ts` |
-| `MEDIA_UNSUPPORTED_TYPE` | 415 | Only jpeg, png, webp and heic images are allowed | `middlewares/upload.ts`, `modules/verification/verification.service.ts` |
+| `MEDIA_TOO_LARGE` | 413 | Image must be at most 5 MB | `lib/prepare-image.ts`, `middlewares/upload.ts` |
+| `MEDIA_UNSUPPORTED_TYPE` | 415 | Only JPEG, PNG, WebP and HEIC images are allowed | `lib/prepare-image.ts`, `middlewares/upload.ts` |
 
 ## NOT
 
@@ -402,7 +402,7 @@ Every error response has this shape — the app should translate `error.code`, n
 
 | Code | HTTP | Developer message | Raised in |
 |---|---|---|---|
-| `SERVICE_UNAVAILABLE` | 503 | Database unreachable | `(shared middleware)`, `modules/health/health.controller.ts` |
+| `SERVICE_UNAVAILABLE` | 503 | Image processing is busy. Please try again shortly | `(shared middleware)`, `lib/prepare-image.ts`, `middlewares/upload.ts`, `modules/health/health.controller.ts` |
 
 ## SESSION
 

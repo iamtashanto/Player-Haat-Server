@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { beforeEach, describe, expect, it } from "vitest";
 import { fakeStorage } from "./fake-storage.js";
 import { V1, api, makePlayer, prisma, resetDb, seedWorld, signedIn, type World } from "./helpers.js";
@@ -351,26 +352,26 @@ describe("player media", () => {
     expect(await prisma.playerMedia.count()).toBe(0);
   });
 
-  it("strips EXIF/XMP/comment segments (GPS) from jpeg uploads before they are stored", async () => {
-    const { auth } = await withProfile();
-    const seg = (marker: number, payload: string) => {
-      const body = Buffer.from(payload, "latin1");
-      return Buffer.concat([Buffer.from([0xff, marker, (body.length + 2) >> 8, (body.length + 2) & 0xff]), body]);
-    };
-    const jpeg = Buffer.concat([
-      Buffer.from([0xff, 0xd8]),
-      seg(0xe0, "JFIF\0\x01\x01"),
-      seg(0xe1, "Exif\0\0GPSLatitude=22.3569;GPSLongitude=91.7832"),
-      seg(0xe1, "http://ns.adobe.com/xap/1.0/\0<x:xmpmeta/>"),
-      seg(0xfe, "taken at home"),
-      seg(0xdb, "quantisation"),
-      Buffer.from([0xff, 0xda, 0, 4, 1, 2, 0xaa, 0xbb, 0xff, 0xd9]),
-    ]);
+  it("strips embedded location metadata, XMP and comments before storing a photo", async () => {
+    const { auth } = await withFootball();
+    const tagged = await sharp(JPEG)
+      .withExif({ IFD2: { GPSLatitudeRef: "N", GPSLatitude: "22/1 21/1 24/1" } })
+      .withXmp("<x:xmpmeta xmlns:x='adobe:ns:meta/'>private-location</x:xmpmeta>")
+      .jpeg().toBuffer();
+    const comment = Buffer.from("taken at home");
+    const marker = Buffer.from([0xff, 0xfe, 0, comment.length + 2]);
+    const jpeg = Buffer.concat([tagged.subarray(0, 2), marker, comment, tagged.subarray(2)]);
+    const input = await sharp(jpeg).metadata();
+    expect(input.exif).toBeDefined();
+    expect(input.xmp).toBeDefined();
+
     expect((await photo(auth, jpeg)).status).toBe(201);
     const stored = [...fakeStorage.bytes.values()][0]!;
-    expect(stored.toString("latin1")).not.toMatch(/GPSLatitude|xmpmeta|taken at home/);
-    expect(stored.toString("latin1")).toContain("quantisation"); // the image itself is intact
-    expect(stored.subarray(stored.length - 2).equals(Buffer.from([0xff, 0xd9]))).toBe(true);
+    const output = await sharp(stored).metadata();
+    expect(output).toMatchObject({ format: "webp", width: 100, height: 100 });
+    expect(output.exif).toBeUndefined();
+    expect(output.xmp).toBeUndefined();
+    expect(stored.includes(comment)).toBe(false);
   });
 
   it("adds YouTube videos to a sports profile — any link form is stored as an id — max 6 per sport", async () => {

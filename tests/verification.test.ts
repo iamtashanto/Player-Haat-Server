@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import sharp from "sharp";
+import { decryptEvidence } from "../src/lib/evidence-crypto.js";
 import { sweepUnattachedEvidence } from "../src/modules/maintenance/sweep-orphan-uploads.js";
 import { fakeStorage } from "./fake-storage.js";
 import { HEIC, JPEG, NOT_AN_IMAGE, bigImage } from "./images.js";
@@ -115,7 +117,7 @@ describe("private documents", () => {
     expect(viaPublic.status).toBe(422);
   });
 
-  it("the owner can open their own upload (before and after submitting); the bytes come back intact", async () => {
+  it("the owner can open their own upload (before and after submitting); the prepared bytes come back intact", async () => {
     const rec = await recruiterUser(w);
     const doc = await upload(rec.auth);
     const before = await api().get(`${V1}/verification/files/${doc.id}`).set(rec.auth).buffer().parse((r, cb) => { const c: Buffer[] = []; r.on("data", (d: Buffer) => c.push(d)); r.on("end", () => cb(null, Buffer.concat(c))); });
@@ -123,7 +125,9 @@ describe("private documents", () => {
     expect(before.headers["content-type"]).toBe("image/jpeg");
     expect(before.headers["cache-control"]).toBe("private, no-store");
     expect(before.headers["x-content-type-options"]).toBe("nosniff");
-    expect(bytesOf(before).equals(JPEG)).toBe(true);
+    const row = await prisma.verificationFile.findUniqueOrThrow({ where: { id: doc.id } });
+    expect(bytesOf(before).equals(decryptEvidence(fakeStorage.texts.get(row.path)!, rec.user.id))).toBe(true);
+    expect(await sharp(bytesOf(before)).metadata()).toMatchObject({ format: "jpeg", width: 100, height: 100 });
   });
 
   it("anonymous → 401, another user → 404 (it does not exist for them), an app user can't use the admin route → 403", async () => {
@@ -140,7 +144,9 @@ describe("private documents", () => {
     const { rec, doc, requestId } = await submitted();
     const res = await api().get(`${V1}/admin/verification/${requestId}/files/${doc.id}`).set(admin.auth).buffer().parse((r, cb) => { const c: Buffer[] = []; r.on("data", (d: Buffer) => c.push(d)); r.on("end", () => cb(null, Buffer.concat(c))); });
     expect(res.status).toBe(200);
-    expect(bytesOf(res).equals(JPEG)).toBe(true);
+    const row = await prisma.verificationFile.findUniqueOrThrow({ where: { id: doc.id } });
+    expect(bytesOf(res).equals(decryptEvidence(fakeStorage.texts.get(row.path)!, rec.user.id))).toBe(true);
+    expect(await sharp(bytesOf(res)).metadata()).toMatchObject({ format: "jpeg", width: 100, height: 100 });
     expect(res.headers["cache-control"]).toBe("private, no-store");
     const log = await prisma.adminAction.findFirstOrThrow({ where: { action: "VERIFICATION_FILE_VIEW" } });
     expect(log).toMatchObject({ adminId: admin.user.id, targetType: "VERIFICATION", targetId: requestId, metadata: { fileId: doc.id, ownerId: rec.user.id } });

@@ -13,9 +13,9 @@ export const uploadLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, limit
 export const mediaRoutes = Router();
 mediaRoutes.use(requireAuth);
 
-mediaRoutes.post("/images", uploadLimiter, imageUpload("file"), validate({ body: s.uploadBody }), async (req, res) => {
+mediaRoutes.post("/images", uploadLimiter, imageUpload("type"), validate({ body: s.uploadBody }), async (req, res) => {
   const { body } = valid<z.infer<typeof s.uploadBody>>(req);
-  created(res, await svc.uploadOwnedImage(authUser(req).userId, body.type, req.image!.buffer));
+  created(res, await svc.uploadOwnedImage(authUser(req).userId, body.type, req.file!.buffer));
 });
 
 mediaRoutes.delete("/images", validate({ body: s.deleteImageBody }), async (req, res) => {

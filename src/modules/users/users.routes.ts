@@ -23,8 +23,8 @@ usersRoutes.patch("/me", validate({ body: s.updateMeBody }), async (req, res) =>
   ok(res, await svc.updateMe(authUser(req).userId, body));
 });
 
-usersRoutes.put("/me/avatar", uploadLimiter, imageUpload("file"), async (req, res) => {
-  ok(res, await svc.setAvatar(authUser(req).userId, req.image!.buffer));
+usersRoutes.put("/me/avatar", uploadLimiter, imageUpload(), async (req, res) => {
+  ok(res, await svc.setAvatar(authUser(req).userId, req.file!.buffer));
 });
 usersRoutes.delete("/me/avatar", async (req, res) => ok(res, await svc.removeAvatar(authUser(req).userId)));
 

@@ -1,11 +1,13 @@
 import { AppError } from "../src/lib/errors.js";
+import { imageSize } from "../src/lib/image-size.js";
+import { sniffImageType } from "../src/lib/image-sniff.js";
 import type { ImageKind, StorageProvider, StoredImage } from "../src/lib/storage/types.js";
 
 /** In-memory StorageProvider: records what would be on Cloudinary so tests can assert on it. */
 class FakeStorage implements StorageProvider {
   /** publicId → bytes currently "stored". */
   files = new Map<string, { kind: ImageKind; size: number; createdAt: Date }>();
-  /** publicId → the exact bytes that were uploaded (after metadata stripping). */
+  /** publicId → the exact bytes that were uploaded (after image preparation). */
   bytes = new Map<string, Buffer>();
   /** path → text stored with putText (encrypted documents). */
   texts = new Map<string, string>();
@@ -42,7 +44,12 @@ class FakeStorage implements StorageProvider {
     if (this.failUploads) throw new AppError("STORAGE_UPLOAD_FAILED", 502, "Image upload failed");
     this.files.set(opts.publicId, { kind: opts.kind, size: buffer.length, createdAt: new Date() });
     this.bytes.set(opts.publicId, buffer);
-    return { url: this.urlFor(opts.publicId), publicId: opts.publicId, mediaId: `m-${opts.publicId.slice(-6)}`, mime: "image/jpeg", width: 100, height: 100, bytes: buffer.length };
+    const mime = sniffImageType(buffer);
+    const dimensions = mime && imageSize(buffer, mime);
+    return {
+      url: this.urlFor(opts.publicId), publicId: opts.publicId, mediaId: `m-${opts.publicId.slice(-6)}`,
+      mime: mime ?? undefined, width: dimensions?.width, height: dimensions?.height, bytes: buffer.length,
+    };
   }
 
   async putText(text: string, opts: { folder: string; name: string }) {
