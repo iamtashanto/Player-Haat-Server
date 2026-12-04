@@ -1376,7 +1376,8 @@ const DAY = 86_400_000;
 
 export async function stats(rangeDays: 7 | 30 | 90 = 30) {
   const now = Date.now();
-  const rangeStart = new Date(now - rangeDays * DAY);
+  const rangeStart = new Date(now - (rangeDays - 1) * DAY);
+  rangeStart.setUTCHours(0, 0, 0, 0);
   const thirtyDaysAgo = new Date(now - 30 * DAY);
   const sevenDaysAgo = new Date(now - 7 * DAY);
   const todayStart = new Date(new Date().setHours(0, 0, 0, 0));
@@ -1400,9 +1401,7 @@ export async function stats(rangeDays: 7 | 30 | 90 = 30) {
     resolvedReports,
     dismissedReports,
     actions24h,
-    usersLast30Days,
-    requestsLast30Days,
-    appsLast30Days,
+    dailyCounts,
     topDistricts,
     sportsList,
     recentActions,
@@ -1427,18 +1426,16 @@ export async function stats(rangeDays: 7 | 30 | 90 = 30) {
     prisma.report.count({ where: { status: "RESOLVED" } }),
     prisma.report.count({ where: { status: "DISMISSED" } }),
     prisma.adminAction.count({ where: { createdAt: { gte: new Date(now - DAY) } } }),
-    prisma.user.findMany({
-      where: { createdAt: { gte: rangeStart } },
-      select: { createdAt: true, role: true },
-    }),
-    prisma.playerRequest.findMany({
-      where: { createdAt: { gte: rangeStart } },
-      select: { createdAt: true },
-    }),
-    prisma.application.findMany({
-      where: { createdAt: { gte: rangeStart } },
-      select: { createdAt: true },
-    }),
+    prisma.$queryRaw<Array<{ date: string; kind: string; role: string | null; total: number }>>`
+      SELECT to_char("createdAt", 'YYYY-MM-DD') AS date, 'signup' AS kind, role::text, count(*)::int AS total
+      FROM "User" WHERE "createdAt" >= ${rangeStart} GROUP BY 1, 3
+      UNION ALL
+      SELECT to_char("createdAt", 'YYYY-MM-DD'), 'request', NULL, count(*)::int
+      FROM "PlayerRequest" WHERE "createdAt" >= ${rangeStart} GROUP BY 1
+      UNION ALL
+      SELECT to_char("createdAt", 'YYYY-MM-DD'), 'application', NULL, count(*)::int
+      FROM "Application" WHERE "createdAt" >= ${rangeStart} GROUP BY 1
+    `,
     prisma.district.findMany({
       include: { _count: { select: { profiles: true, recruiters: true, requests: true } } },
       orderBy: { profiles: { _count: "desc" } },
@@ -1473,26 +1470,18 @@ export async function stats(rangeDays: 7 | 30 | 90 = 30) {
     daysMap.set(key, { date: key, total: 0, players: 0, recruiters: 0, requests: 0, applications: 0 });
   }
 
-  for (const u of usersLast30Days) {
-    const key = u.createdAt.toISOString().split("T")[0]!;
-    const entry = daysMap.get(key);
-    if (entry) {
-      entry.total++;
-      if (u.role === "PLAYER") entry.players++;
-      if (u.role === "RECRUITER") entry.recruiters++;
+  for (const { date, kind, role, total } of dailyCounts) {
+    const entry = daysMap.get(date);
+    if (!entry) continue;
+    if (kind === "signup") {
+      entry.total += total;
+      if (role === "PLAYER") entry.players += total;
+      if (role === "RECRUITER") entry.recruiters += total;
+    } else if (kind === "request") {
+      entry.requests += total;
+    } else {
+      entry.applications += total;
     }
-  }
-
-  for (const r of requestsLast30Days) {
-    const key = r.createdAt.toISOString().split("T")[0]!;
-    const entry = daysMap.get(key);
-    if (entry) entry.requests++;
-  }
-
-  for (const a of appsLast30Days) {
-    const key = a.createdAt.toISOString().split("T")[0]!;
-    const entry = daysMap.get(key);
-    if (entry) entry.applications++;
   }
 
   const timeseries = Array.from(daysMap.values());

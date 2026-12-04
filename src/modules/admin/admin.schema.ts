@@ -192,6 +192,7 @@ registerRoute({ method: "post", path: "/admin/auth/refresh", tag: T, summary: "R
 registerRoute({ method: "post", path: "/admin/auth/logout", ...A, summary: "Admin sign-out", description: "Revokes the active refresh token family and clears the cookie.", response: Obj, errors: [401] });
 registerRoute({ method: "get", path: "/admin/me", ...A, summary: "The signed-in admin", response: Obj, errors: [403] });
 registerRoute({ method: "put", path: "/admin/me/password", ...A, summary: "Change admin password", body: changePasswordBody, response: Obj, errors: [401, 403, 422] });
+registerRoute({ method: "get", path: "/admin/traffic", ...A, summary: "Website traffic", description: "Read-only aggregated Google Analytics reports for 7, 30, or 90 days.", response: Obj, errors: [403, 502] });
 registerRoute({ method: "get", path: "/admin/stats", ...A, summary: "Platform overview & analytics", description: "Metrics, charts, trends, geographical distribution, and activity feeds.", response: Obj, errors: [403] });
 registerRoute({ method: "get", path: "/admin/players", ...A, summary: "Player profiles with their sport profiles", query: playersQuery, response: z.array(Obj), errors: [403, 422] });
 registerRoute({ method: "get", path: "/admin/recruiters", ...A, summary: "Recruiter profiles", query: recruitersQuery, response: z.array(Obj), errors: [403, 422] });
