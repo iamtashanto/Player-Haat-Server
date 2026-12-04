@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { V1, adminUser, api, prisma, registerAs, resetDb, seedWorld, type World } from "./helpers.js";
 
 let w: World;
@@ -25,6 +25,21 @@ describe("Admin Dashboard Extensions", () => {
     expect(charts.signupsTrend.length).toBe(30);
     expect(charts.sportsDistribution).toBeInstanceOf(Array);
     expect(recentActivity.recentActions).toBeInstanceOf(Array);
+  });
+
+  it("requires admin access for website traffic and reports missing configuration", async () => {
+    expect((await api().get(`${V1}/admin/traffic`)).status).toBe(401);
+    const player = await registerAs("PLAYER", "traffic-viewer@example.com");
+    expect((await api().get(`${V1}/admin/traffic`).set(player.auth)).status).toBe(403);
+    vi.stubEnv("GA4_PROPERTY_ID", "");
+    try {
+      const res = await call("get", "/admin/traffic");
+      expect(res.status).toBe(200);
+      expect(res.body.data).toEqual({ configured: false });
+      expect(res.headers["cache-control"]).toBe("private, no-store");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("bans user with duration and revokes active sessions", async () => {

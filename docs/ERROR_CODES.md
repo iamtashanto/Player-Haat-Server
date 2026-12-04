@@ -10,7 +10,7 @@ Every error response has this shape — the app should translate `error.code`, n
 
 `VALIDATION_ERROR` (422) carries `details: [{ path, code, message }]`, one per bad field.
 
-220 codes. Messages are developer-facing English and may change; **codes are stable**.
+221 codes. Messages are developer-facing English and may change; **codes are stable**.
 
 ## ADMIN
 
@@ -469,6 +469,12 @@ Every error response has this shape — the app should translate `error.code`, n
 | `TOURNAMENT_NOT_OWNER` | 403 | Only the organiser can do that | `modules/tournaments/tournaments.service.ts` |
 | `TOURNAMENT_NOT_RUNNING` | 409 | The tournament has not started | `modules/tournaments/tournaments.service.ts` |
 | `TOURNAMENT_TOO_FEW` | 409 | At least… | `modules/tournaments/tournaments.service.ts` |
+
+## TRAFFIC
+
+| Code | HTTP | Developer message | Raised in |
+|---|---|---|---|
+| `TRAFFIC_UNAVAILABLE` | 502 | Google Analytics reporting is temporarily unavailable. | `modules/admin/admin.routes.ts` |
 
 ## UNION
 
