@@ -3,7 +3,7 @@
     "relation": ["delegate_permission/common.handle_all_urls"],
     "target": {
       "namespace": "android_app",
-      "package_name": "com.playerhaat.app",
+      "package_name": "com.playerhaat.playerhaat",
       "sha256_cert_fingerprints": ["REPLACE:WITH:YOUR:PLAY:APP:SIGNING:SHA256"]
     }
   }

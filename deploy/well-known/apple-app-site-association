@@ -2,7 +2,7 @@
   "applinks": {
     "details": [
       {
-        "appIDs": ["REPLACE_TEAM_ID.com.playerhaat.app"],
+        "appIDs": ["REPLACE_TEAM_ID.com.playerhaat.playerhaat"],
         "components": [{ "/": "/p/*" }, { "/": "/r/*" }]
       }
     ]
