@@ -311,6 +311,10 @@ model User {
   playerProfile            PlayerProfile?
   recruiterProfile         RecruiterProfile?
   creditBalance            Int                     @default(0) // maintained with the ledger, never negative (CHECK in the migration)
+  staffRole                String?
+  staffAccessVersion       String?
+  staffPermissions         String[]                @default([])
+  staffPreviousRole        UserRole?
   // Admin two-factor sign-in (TOTP). The secret is stored encrypted; backup codes only as hashes.
   totpSecret               String?
   totpEnabledAt            DateTime?
@@ -373,6 +377,7 @@ model RefreshToken {
   id           String    @id @default(cuid())
   userId       String
   tokenHash    String    @unique // sha256 of the opaque token; the raw token is never stored
+  staffAccessVersion String?
   // All tokens descended from one login share a family. Reuse of a rotated token revokes the family.
   familyId     String
   deviceId     String?

@@ -15,6 +15,13 @@ const groups = {
   countries: ["country"],
   bangladesh: ["region", "city"],
   devices: ["deviceCategory"],
+  channels: ["sessionDefaultChannelGroup"],
+  referrals: ["sessionSource"],
+  landing: ["landingPage"],
+  campaigns: ["sessionCampaignName"],
+  mediums: ["sessionMedium"],
+  browsers: ["browser"],
+  systems: ["operatingSystem"],
 };
 
 export const trafficReport = cachedReport(async (days: Days) => {
@@ -33,22 +40,29 @@ export const trafficReport = cachedReport(async (days: Days) => {
     metrics,
     dimensionFilter: group === "bangladesh" ? {
       filter: { fieldName: "countryId", stringFilter: { matchType: "EXACT", value: "BD" } },
+    } : group === "referrals" ? {
+      filter: { fieldName: "sessionMedium", stringFilter: { matchType: "EXACT", value: "referral" } },
     } : undefined,
     orderBys: group === "daily" ? [{ dimension: { dimensionName: "date" } }]
       : dimensions.length ? [{ metric: { metricName: group === "pages" ? "screenPageViews" : "activeUsers" }, desc: true }]
       : [],
     limit: group === "daily" ? days : dimensions.length ? 25 : 1,
   }));
-  const batches = await Promise.all([requests.slice(0, 5), requests.slice(5)].map((batch) =>
-    client.request<{ reports: Report[] }>({
-      url: `https://analyticsdata.googleapis.com/v1beta/properties/${property}:batchRunReports`,
+  const chunks = Array.from({ length: Math.ceil(requests.length / 5) }, (_, i) => requests.slice(i * 5, (i + 1) * 5));
+  const tokens = await client.getRequestHeaders();
+  const batches = await Promise.all(chunks.map((batch) =>
+    fetch(
+      `https://analyticsdata.googleapis.com/v1beta/properties/${property}:batchRunReports`, {
       method: "POST",
-      data: { requests: batch },
-      timeout: 8000,
-      retry: false,
+      headers: { Authorization: tokens.get("Authorization") ?? "", "Content-Type": "application/json" },
+      body: JSON.stringify({ requests: batch }),
+      signal: AbortSignal.timeout(8000),
+    }).then(async (response) => {
+      if (!response.ok) throw new Error("Analytics report request failed");
+      return response.json() as Promise<{ reports: Report[] }>;
     }),
   ));
-  const results = batches.flatMap(({ data }) => data.reports);
+  const results = batches.flatMap(({ reports: rows }) => rows);
   if (results.length !== reports.length) throw new Error("Incomplete analytics response");
   const data = Object.fromEntries(reports.map(([name], i) => [name, results[i]?.rows?.map((row) => ({
     labels: row.dimensionValues?.map((item) => item.value || "(unknown)") ?? [],

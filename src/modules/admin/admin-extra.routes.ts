@@ -1,3 +1,4 @@
+import { requireStaffPermission } from "./staff-access.js";
 import { Router } from "express";
 import type { z } from "zod";
 import { created, ok, valid } from "../../lib/http.js";
@@ -27,7 +28,7 @@ const idParams = zod.object({ id: zod.string().min(1).max(40) });
  * /admin next to the main one) so the moderation core stays small; the guard is the same: signed-in ADMIN only.
  */
 export const adminExtraRoutes = Router();
-adminExtraRoutes.use(requireAuth, requireRole("ADMIN"), createRateLimiter({ windowMs: 15 * 60 * 1000, limit: 600 }));
+adminExtraRoutes.use(requireAuth, requireRole("ADMIN"), requireStaffPermission, createRateLimiter({ windowMs: 15 * 60 * 1000, limit: 600 }));
 
 // verification queue (recruiters + player stats)
 adminExtraRoutes.get("/verifications", validate({ query: vs.adminQuery }), async (req, res) => {

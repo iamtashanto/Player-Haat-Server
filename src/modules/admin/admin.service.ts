@@ -369,7 +369,7 @@ export async function unsuspendUser(adminId: string, id: string, reason?: string
 export async function me(adminId: string) {
   return prisma.user.findUniqueOrThrow({
     where: { id: adminId },
-    select: { id: true, name: true, email: true, role: true, avatarUrl: true },
+    select: { id: true, name: true, email: true, role: true, avatarUrl: true, staffRole: true, staffPermissions: true },
   });
 }
 

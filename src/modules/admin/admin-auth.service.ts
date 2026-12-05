@@ -1,6 +1,7 @@
 import { SignJWT, jwtVerify } from "jose";
 import { env } from "../../config/env.js";
 import { AppError } from "../../lib/errors.js";
+import { verifyPassword } from "../../lib/password.js";
 import { prisma } from "../../lib/prisma.js";
 import { decryptSecret, encryptSecret, generateSecret, hashBackupCode, newBackupCodes, otpauthUrl, verifyCode } from "../../lib/totp.js";
 import { startAdminSession } from "../auth/auth.service.js";
@@ -16,22 +17,23 @@ const CHALLENGE_TTL = "5m";
 
 export type Challenge = { status: "TOTP_REQUIRED" | "TOTP_SETUP_REQUIRED"; challengeToken: string };
 
-const sign = (userId: string) => new SignJWT({}).setProtectedHeader({ alg: "HS256" }).setSubject(userId).setIssuer(ISSUER).setIssuedAt().setExpirationTime(CHALLENGE_TTL).sign(secretKey);
+const sign = (userId: string, staffAccessVersion?: string | null) => new SignJWT({ staffAccessVersion: staffAccessVersion ?? undefined }).setProtectedHeader({ alg: "HS256" }).setSubject(userId).setIssuer(ISSUER).setIssuedAt().setExpirationTime(CHALLENGE_TTL).sign(secretKey);
 
-export async function beginChallenge(user: { id: string; totpEnabledAt: Date | null }): Promise<Challenge> {
-  return { status: user.totpEnabledAt ? "TOTP_REQUIRED" : "TOTP_SETUP_REQUIRED", challengeToken: await sign(user.id) };
+export async function beginChallenge(user: { id: string; totpEnabledAt: Date | null; staffAccessVersion?: string | null }): Promise<Challenge> {
+  return { status: user.totpEnabledAt ? "TOTP_REQUIRED" : "TOTP_SETUP_REQUIRED", challengeToken: await sign(user.id, user.staffAccessVersion) };
 }
 
 /** The admin a challenge belongs to, or 401. Expired, forged and wrong-purpose tokens all look the same. */
 async function adminFromChallenge(token: string) {
   let sub: string | undefined;
+  let version: unknown;
   try {
-    ({ payload: { sub } } = await jwtVerify(token, secretKey, { issuer: ISSUER, algorithms: ["HS256"] }));
+    ({ payload: { sub, staffAccessVersion: version } } = await jwtVerify(token, secretKey, { issuer: ISSUER, algorithms: ["HS256"] }));
   } catch {
     throw AppError.unauthorized("AUTH_CHALLENGE_INVALID", "This sign-in step expired. Start again.");
   }
   const user = sub ? await prisma.user.findUnique({ where: { id: sub }, include: { authAccounts: { select: { provider: true } } } }) : null;
-  if (!user || user.role !== "ADMIN" || user.status !== "ACTIVE") throw AppError.unauthorized("AUTH_CHALLENGE_INVALID", "This sign-in step expired. Start again.");
+  if (!user || user.role !== "ADMIN" || user.status !== "ACTIVE" || (user.staffAccessVersion ?? null) !== (version ?? null)) throw AppError.unauthorized("AUTH_CHALLENGE_INVALID", "This sign-in step expired. Start again.");
   return user;
 }
 
@@ -55,7 +57,7 @@ export async function enable(challengeToken: string, code: string, ctx: SessionC
   if (step === null) throw wrongCode();
   const backupCodes = newBackupCodes();
   const claimed = await prisma.user.updateMany({
-    where: { id: user.id, totpEnabledAt: null }, // compare-and-set: a double submit can't enable (and mint codes) twice
+    where: { id: user.id, totpEnabledAt: null, role: "ADMIN", staffAccessVersion: user.staffAccessVersion }, // compare-and-set: a double submit can't enable (and mint codes) twice
     data: { totpEnabledAt: new Date(), totpLastStep: step, totpBackupHashes: backupCodes.map(hashBackupCode) },
   });
   if (claimed.count === 0) throw AppError.conflict("AUTH_TOTP_ALREADY_ENABLED", "Two-factor is already set up for this account");
@@ -108,3 +110,39 @@ export async function revokeSession(adminId: string, familyId: string) {
   return { revoked: true };
 }
 
+
+export async function twoFactorStatus(id: string) {
+  const user = await prisma.user.findUniqueOrThrow({ where: { id }, select: { staffRole: true, totpEnabledAt: true } });
+  return { enabled: Boolean(user.totpEnabledAt), required: env.ADMIN_REQUIRE_2FA || Boolean(user.staffRole) };
+}
+
+async function confirmCurrentPassword(id: string, password: string) {
+  const user = await prisma.user.findUniqueOrThrow({ where: { id } });
+  if (!user.passwordHash || !(await verifyPassword(user.passwordHash, password))) {
+    throw AppError.badRequest("INVALID_PASSWORD", "Current password is incorrect");
+  }
+  return user;
+}
+
+export async function beginAccountEnrollment(id: string, password: string) {
+  const user = await confirmCurrentPassword(id, password);
+  if (user.totpEnabledAt) throw AppError.conflict("AUTH_TOTP_ALREADY_ENABLED", "Two-factor is already set up for this account");
+  return beginChallenge(user);
+}
+
+export async function disableAccountTwoFactor(id: string, password: string, code: string) {
+  const user = await confirmCurrentPassword(id, password);
+  if (env.ADMIN_REQUIRE_2FA || user.staffRole) throw AppError.forbidden("AUTH_FORBIDDEN", "Two-factor is required for this account");
+  if (!user.totpEnabledAt || !user.totpSecret) throw AppError.conflict("AUTH_TOTP_NOT_STARTED", "Set up two-factor first");
+  const step = verifyCode(decryptSecret(user.totpSecret), code, { after: user.totpLastStep });
+  if (step === null) throw AppError.badRequest("AUTH_INVALID_TOTP", "That code isn't right");
+  await prisma.$transaction(async (tx) => {
+    const changed = await tx.user.updateMany({
+      where: { id, totpEnabledAt: user.totpEnabledAt, totpLastStep: user.totpLastStep, staffRole: null, passwordHash: user.passwordHash },
+      data: { totpEnabledAt: null, totpSecret: null, totpLastStep: null, totpBackupHashes: [] },
+    });
+    if (!changed.count) throw AppError.badRequest("AUTH_INVALID_TOTP", "Two-factor settings changed. Try again.");
+    await tx.refreshToken.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
+  });
+  return { success: true };
+}

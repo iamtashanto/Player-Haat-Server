@@ -53,7 +53,7 @@ Every error response has this shape — the app should translate `error.code`, n
 | `AUTH_CHALLENGE_INVALID` | 401 | This sign-in step expired. Start again. | `modules/admin/admin-auth.service.ts` |
 | `AUTH_EMAIL_ALREADY_VERIFIED` | 409 | Email is already verified | `modules/auth/auth.service.ts` |
 | `AUTH_EMAIL_TAKEN` | 409 | Email already registered | `modules/auth/auth.service.ts` |
-| `AUTH_FORBIDDEN` | 403 | Signed in, but not allowed to do this | `middlewares/auth.ts` |
+| `AUTH_FORBIDDEN` | 403 | Two-factor is required for this account | `middlewares/auth.ts`, `modules/admin/admin-auth.service.ts`, `modules/admin/staff-access.ts` |
 | `AUTH_INVALID_CREDENTIALS` | 401 | Invalid email or password | `modules/auth/auth.service.ts` |
 | `AUTH_INVALID_OTP` | 400 | Invalid code | `modules/auth/auth.service.ts`, `modules/auth/otp.service.ts` |
 | `AUTH_INVALID_REFRESH_TOKEN` | 401 | Unknown or logged-out refresh token | `modules/auth/token.service.ts` |
@@ -207,7 +207,7 @@ Every error response has this shape — the app should translate `error.code`, n
 
 | Code | HTTP | Developer message | Raised in |
 |---|---|---|---|
-| `INVALID_PASSWORD` | 401 | Current password is incorrect | `modules/admin/admin.service.ts` |
+| `INVALID_PASSWORD` | 400 | Current password is incorrect | `modules/admin/admin-auth.service.ts`, `modules/admin/admin.service.ts` |
 
 ## INVITE
 

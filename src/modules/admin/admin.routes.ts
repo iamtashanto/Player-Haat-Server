@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import type { z } from "zod";
+import { z } from "zod";
 import { env } from "../../config/env.js";
 import { AppError } from "../../lib/errors.js";
 import { created, ok, valid } from "../../lib/http.js";
@@ -14,6 +14,7 @@ import * as adminAuth from "./admin-auth.service.js";
 import { clearRefreshCookie, parseCookie, setRefreshCookie } from "./admin-auth.cookie.js";
 import * as s from "./admin.schema.js";
 import * as svc from "./admin.service.js";
+import { listStaff, requireStaffPermission, setStaffAccess, staffBody } from "./staff-access.js";
 import { cachedReport } from "../../lib/cached-report.js";
 import { trafficReport } from "./traffic.service.js";
 
@@ -35,7 +36,7 @@ adminRoutes.post(
   async (req, res) => {
     const { body } = valid<B<typeof loginBody>>(req);
     const user = await auth.checkAdminCredentials(body);
-    if (env.ADMIN_REQUIRE_2FA) {
+    if (env.ADMIN_REQUIRE_2FA || user.staffRole || user.totpEnabledAt) {
       // The password alone never opens a session: the next step is a code from the authenticator app.
       ok(res, await adminAuth.beginChallenge(user));
       return;
@@ -65,12 +66,37 @@ adminRoutes.post("/auth/logout", validate({ body: s.adminRefreshBody }), async (
 
 // ───────────────────────── Protected Admin Routes ─────────────────────────
 
-adminRoutes.use(requireAuth, requireRole("ADMIN"), createRateLimiter({ windowMs: 15 * 60 * 1000, limit: 1200 }));
+adminRoutes.use(requireAuth, requireRole("ADMIN"), requireStaffPermission, createRateLimiter({ windowMs: 15 * 60 * 1000, limit: 1200 }));
+
+const staffEmail = z.email().trim().toLowerCase();
+const grantStaffBody = z.object({ email: staffEmail, access: staffBody });
+const revokeStaffBody = z.object({ email: staffEmail });
+
+adminRoutes.get("/staff", async (_req, res) => ok(res, await listStaff()));
+adminRoutes.put("/staff", validate({ body: grantStaffBody }), async (req, res) => {
+  const { email, access } = valid<B<typeof grantStaffBody>>(req).body;
+  ok(res, await setStaffAccess(adminId(req), email, access));
+});
+adminRoutes.delete("/staff", validate({ body: revokeStaffBody }), async (req, res) => {
+  const { email } = valid<B<typeof revokeStaffBody>>(req).body;
+  ok(res, await setStaffAccess(adminId(req), email, null));
+});
 
 adminRoutes.get("/me", async (req, res) => ok(res, await svc.me(adminId(req))));
 adminRoutes.put("/me/password", validate({ body: s.changePasswordBody }), async (req, res) => {
   const { body } = valid<B<typeof s.changePasswordBody>>(req);
   ok(res, await svc.changeAdminPassword(adminId(req), body.currentPassword, body.newPassword));
+});
+const enrollmentBody = z.object({ password: z.string().min(1).max(128) });
+const disableTwoFactorBody = enrollmentBody.extend({ code: z.string().regex(/^\d{6}$/) });
+const accountTwoFactorLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, limit: 10, keyGenerator: adminId });
+adminRoutes.get("/me/2fa", async (req, res) => ok(res, await adminAuth.twoFactorStatus(adminId(req))));
+adminRoutes.post("/me/2fa/setup", accountTwoFactorLimit, validate({ body: enrollmentBody }), async (req, res) => {
+  ok(res, await adminAuth.beginAccountEnrollment(adminId(req), valid<B<typeof enrollmentBody>>(req).body.password));
+});
+adminRoutes.post("/me/2fa/disable", accountTwoFactorLimit, validate({ body: disableTwoFactorBody }), async (req, res) => {
+  const { password, code } = valid<B<typeof disableTwoFactorBody>>(req).body;
+  ok(res, await adminAuth.disableAccountTwoFactor(adminId(req), password, code));
 });
 adminRoutes.get("/stats", async (req, res) => {
   const days = Number(req.query.days);

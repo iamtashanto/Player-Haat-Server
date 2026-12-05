@@ -25,7 +25,7 @@ export interface AuthTokens {
 
 async function mint(
   db: Db,
-  user: { id: string; role: UserRole },
+  user: { id: string; role: UserRole; staffAccessVersion?: string | null },
   familyId: string,
   ctx: SessionContext,
 ): Promise<{ id: string; tokens: AuthTokens }> {
@@ -34,6 +34,7 @@ async function mint(
   const row = await db.refreshToken.create({
     data: {
       userId: user.id,
+      staffAccessVersion: user.staffAccessVersion,
       tokenHash: sha256(raw), // only the hash is stored
       familyId,
       deviceId: ctx.deviceId,
@@ -45,7 +46,7 @@ async function mint(
   return {
     id: row.id,
     tokens: {
-      accessToken: await signAccessToken({ userId: user.id, role: user.role }),
+      accessToken: await signAccessToken({ userId: user.id, role: user.role, staffAccessVersion: user.staffAccessVersion }),
       refreshToken: raw,
       tokenType: "Bearer",
       expiresIn: env.ACCESS_TOKEN_TTL_MIN * 60,
@@ -60,7 +61,7 @@ const touchLastActive = (userId: string) =>
 
 /** Starts a brand-new session (a new refresh-token family) after a successful login. */
 export async function issueTokens(
-  user: { id: string; role: UserRole },
+  user: { id: string; role: UserRole; staffAccessVersion?: string | null },
   ctx: SessionContext,
   db: Db = prisma,
 ): Promise<AuthTokens> {
@@ -87,9 +88,11 @@ export const revokeAllForUser = (userId: string, db: Db = prisma) =>
 export async function rotateRefreshToken(raw: string, ctx: SessionContext): Promise<AuthTokens> {
   const existing = await prisma.refreshToken.findUnique({
     where: { tokenHash: sha256(raw) },
-    include: { user: { select: { id: true, role: true, status: true } } },
+    include: { user: { select: { id: true, role: true, status: true, staffAccessVersion: true } } },
   });
-  if (!existing) throw AppError.unauthorized(ErrorCode.AUTH_INVALID_REFRESH_TOKEN);
+  if (!existing || (existing.staffAccessVersion ?? null) !== (existing.user.staffAccessVersion ?? null)) {
+    throw AppError.unauthorized(ErrorCode.AUTH_INVALID_REFRESH_TOKEN);
+  }
 
   if (existing.revokedAt) {
     if (existing.replacedById) await revokeFamily(existing.familyId); // consumed by rotation → replay

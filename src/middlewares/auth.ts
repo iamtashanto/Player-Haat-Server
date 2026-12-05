@@ -19,9 +19,10 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
   const claims = await verifyAccessToken(token);
   const user = await prisma.user.findUnique({
     where: { id: claims.userId },
-    select: { id: true, role: true, status: true },
+    select: { id: true, role: true, status: true, staffAccessVersion: true },
   });
   if (!user || user.status === "DELETED") throw AppError.unauthorized(ErrorCode.AUTH_UNAUTHENTICATED);
+  if ((user.role !== "ADMIN" && claims.role === "ADMIN") || (user.staffAccessVersion ?? null) !== (claims.staffAccessVersion ?? null)) throw AppError.unauthorized(ErrorCode.AUTH_UNAUTHENTICATED);
   if (user.status === "SUSPENDED") throw AppError.forbidden(ErrorCode.AUTH_ACCOUNT_SUSPENDED);
 
   // One account can be a player and a recruiter: the website says which hat it is wearing with `X-Active-Role`.
